@@ -55,6 +55,37 @@ static int run_self_test(BrainEngine *eng) {
     brain_summarize_web(eng, "cuaca jakarta hari ini", clean, "https://example.com/cuaca", "Info Cuaca", &r);
     printf("> [RAG TEST] clean_len=%zu\n  %s\n", strlen(clean), r.reply);
 
+    /* Test Autonomous Agent Loop (Think -> Act -> Observe) */
+    const char *agent_goals[] = {
+        "hitung 25 * 4 lalu ingat hasil itu",
+        "bandingkan mars dan jupiter",
+        "cari harga emas hari ini",
+        NULL
+    };
+    for (int g = 0; agent_goals[g]; g++) {
+        AgentState st;
+        agent_start(eng, &st, agent_goals[g], "Selasa, 1 Jan 2027 23:30", 1);
+        for (int s = 0; s < AGENT_MAX_STEPS; s++) {
+            int tool = 0;
+            char arg[MAX_QUERY_BUF], thought[AGENT_THOUGHT_LEN];
+            agent_next_step(eng, &st, &tool, arg, sizeof(arg), thought, sizeof(thought));
+            if (tool == TOOL_FINISH) break;
+            char obs[AGENT_OBS_LEN], url[MAX_URL_BUF];
+            float sc = 0.0f;
+            if (tool == TOOL_WIKI_SEARCH || tool == TOOL_WEB_SEARCH) {
+                snprintf(obs, sizeof(obs), "SIMULATED_WEB: Data terkini untuk \"%s\" berhasil diambil via chunk 4 KB.", arg);
+                snprintf(url, sizeof(url), "https://lite.duckduckgo.com");
+                sc = (tool == TOOL_WIKI_SEARCH) ? 0.0f : 0.9f; /* Simulate retry on wiki miss */
+            } else {
+                agent_exec_local(eng, &st, tool, arg, obs, sizeof(obs), url, sizeof(url), &sc);
+            }
+            agent_observe(&st, tool, arg, thought, obs, url, sc);
+        }
+        char rep[MAX_REPLY_BUF], rurl[MAX_URL_BUF];
+        agent_format_report(&st, rep, sizeof(rep), rurl, sizeof(rurl));
+        printf("\n> [AGENT GOAL] %s\n%s\n", agent_goals[g], rep);
+    }
+
     struct rusage ru;
     if (getrusage(RUSAGE_SELF, &ru) == 0) {
         double mb = ru.ru_maxrss / 1024.0;

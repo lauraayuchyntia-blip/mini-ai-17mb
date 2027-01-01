@@ -42,8 +42,10 @@ public class MainActivity extends Activity {
     private EditText inputBox;
     private TextView statsBadge;
     private TextView webToggleBtn;
+    private TextView agentToggleBtn;
 
     private boolean webEnabled = true;
+    private boolean agentEnabled = true;
     private boolean brainReady = false;
     private double apkSizeMb = 0.0;
 
@@ -109,6 +111,25 @@ public class MainActivity extends Activity {
         titleCol.addView(statsBadge);
         header.addView(titleCol);
 
+        agentToggleBtn = new TextView(this);
+        agentToggleBtn.setText("Agent: ON");
+        agentToggleBtn.setTextColor(Color.parseColor("#0D1117"));
+        agentToggleBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        agentToggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        agentToggleBtn.setPadding(dp(10), dp(7), dp(10), dp(7));
+        agentToggleBtn.setBackground(rounded(Color.parseColor("#38BDF8"), 0, 14));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.rightMargin = dp(6);
+        agentToggleBtn.setOnClickListener(v -> {
+            agentEnabled = !agentEnabled;
+            agentToggleBtn.setText(agentEnabled ? "Agent: ON" : "Agent: OFF");
+            agentToggleBtn.setBackground(rounded(
+                    Color.parseColor(agentEnabled ? "#38BDF8" : "#6E7681"), 0, 14));
+            Toast.makeText(this, agentEnabled ? "Loop Think→Act→Observe aktif" : "Mode chat langsung", Toast.LENGTH_SHORT).show();
+        });
+        header.addView(agentToggleBtn, alp);
+
         webToggleBtn = new TextView(this);
         webToggleBtn.setText("Web: ON");
         webToggleBtn.setTextColor(Color.parseColor("#0D1117"));
@@ -134,6 +155,8 @@ public class MainActivity extends Activity {
         chips.setOrientation(LinearLayout.HORIZONTAL);
         chips.setPadding(dp(10), dp(4), dp(10), dp(10));
 
+        addChip(chips, "Bandingkan", () -> prefillOrSend("bandingkan mars dan jupiter", true));
+        addChip(chips, "Hitung+Ingat", () -> prefillOrSend("hitung 25 * 4 lalu ingat hasil itu", true));
         addChip(chips, "Cari Web", () -> prefillOrSend("cari ", false));
         addChip(chips, "Wiki ID", () -> prefillOrSend("wiki ", false));
         addChip(chips, "Browser", () -> prefillOrSend("buka google", true));
@@ -291,8 +314,13 @@ public class MainActivity extends Activity {
         }
         String dt = nowString();
         boolean useWeb = webEnabled;
+        boolean useAgent = agentEnabled;
 
         worker.execute(() -> {
+            if (useAgent) {
+                runAgentLoop(text, dt, useWeb);
+                return;
+            }
             String[] res = NativeBrain.chat(text, dt, useWeb);
             String reply = res[0];
             int action = 0;
@@ -337,6 +365,83 @@ public class MainActivity extends Activity {
                 addAiBubble(reply, sourceTag, TextUtils.isEmpty(url) ? null : url);
                 updateStatsBadge();
             });
+        });
+    }
+
+    private void runAgentLoop(String goal, String dt, boolean useWeb) {
+        NativeBrain.agentStart(goal, dt, useWeb);
+        final TextView liveView = createPendingBubble("🤖 Agent berpikir...");
+        StringBuilder liveTrace = new StringBuilder();
+        boolean openedBrowser = false;
+        String browserUrl = null;
+
+        for (int step = 0; step < 5; step++) {
+            String[] st = NativeBrain.agentNextStep();
+            int tool = 0;
+            try { tool = Integer.parseInt(st[0]); } catch (Exception ignored) {}
+            String toolName = st[1];
+            String arg = st[2];
+            String thought = st[3];
+            if (tool == NativeBrain.TOOL_FINISH) break;
+
+            final int stepNum = step + 1;
+            liveTrace.append(stepNum).append(". [THINK] ").append(thought)
+                     .append("\n   [ACT] ").append(toolName).append("(\"").append(arg).append("\")\n");
+            final String snap = liveTrace.toString() + "   [OBS] menjalankan...";
+            uiHandler.post(() -> {
+                if (liveView != null) liveView.setText(snap);
+                scrollToBottom();
+            });
+
+            String obs;
+            String url = "";
+            float score = 0f;
+
+            if (tool == NativeBrain.TOOL_WIKI_SEARCH || tool == NativeBrain.TOOL_WEB_SEARCH) {
+                WebSearcher.SearchResult sr = WebSearcher.search(arg, tool == NativeBrain.TOOL_WIKI_SEARCH);
+                if (sr == null) {
+                    obs = "ERROR: Gagal/timeout mengambil data web untuk \"" + arg + "\".";
+                    score = 0f;
+                } else {
+                    String[] rag = NativeBrain.summarizeWeb(arg, sr.plainText, sr.url, sr.title);
+                    obs = rag[0];
+                    url = TextUtils.isEmpty(rag[3]) ? sr.url : rag[3];
+                    score = 0.88f;
+                }
+            } else {
+                String[] loc = NativeBrain.agentExecLocal(tool, arg);
+                obs = loc[0];
+                url = loc[1];
+                try { score = Float.parseFloat(loc[2]); } catch (Exception ignored) {}
+                if (tool == NativeBrain.TOOL_OPEN_BROWSER && !TextUtils.isEmpty(url)) {
+                    openedBrowser = true;
+                    browserUrl = url;
+                }
+            }
+
+            String shortObs = obs.replace('\n', ' ');
+            if (shortObs.length() > 110) shortObs = shortObs.substring(0, 107) + "...";
+            liveTrace.append("   [OBS] ").append(shortObs).append("\n");
+            final String snapObs = liveTrace.toString();
+            uiHandler.post(() -> {
+                if (liveView != null) liveView.setText(snapObs);
+                scrollToBottom();
+            });
+
+            NativeBrain.agentObserve(tool, arg, thought, obs, url, score);
+        }
+
+        String[] fin = NativeBrain.agentFinish();
+        String finalReply = fin[0];
+        String finalUrl = TextUtils.isEmpty(fin[1]) ? null : fin[1];
+        final boolean shouldOpen = openedBrowser && !TextUtils.isEmpty(browserUrl);
+        final String toOpen = browserUrl;
+
+        uiHandler.post(() -> {
+            removePendingBubble(liveView);
+            addAiBubble(finalReply, "Agent (Think→Act→Observe)", finalUrl);
+            updateStatsBadge();
+            if (shouldOpen) openExternalUrl(toOpen);
         });
     }
 

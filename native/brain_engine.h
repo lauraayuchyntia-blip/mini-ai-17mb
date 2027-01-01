@@ -27,6 +27,64 @@ extern "C" {
 #define ACTION_NEED_WIKI    2   /* Frontend should prefer Wikipedia ID API + fallback DDG */
 #define ACTION_OPEN_BROWSER 3   /* Frontend should open url in external browser */
 
+/* Autonomous AI Agent (Think -> Act -> Observe) fixed-RAM loop */
+#define AGENT_MAX_STEPS      5
+#define AGENT_OBS_LEN        420
+#define AGENT_THOUGHT_LEN    160
+
+#define TOOL_FINISH          0
+#define TOOL_OFFLINE_QA      1
+#define TOOL_WIKI_SEARCH     2
+#define TOOL_WEB_SEARCH      3
+#define TOOL_CALC            4
+#define TOOL_MEM_READ        5
+#define TOOL_MEM_WRITE       6
+#define TOOL_TIME            7
+#define TOOL_OPEN_BROWSER    8
+
+typedef struct {
+    int  tool;
+    char arg[MAX_QUERY_BUF];
+    char thought[AGENT_THOUGHT_LEN];
+    char observation[AGENT_OBS_LEN];
+} AgentStepLog;
+
+typedef struct {
+    char goal[MAX_QUERY_BUF * 2];
+    char sub1[MAX_QUERY_BUF];
+    char sub2[MAX_QUERY_BUF];
+    char datetime_str[96];
+    int  web_enabled;
+    int  is_compare;
+    int  is_calc_then_mem;
+    int  has_second_task;
+    int  step_count;
+    int  max_steps;
+    int  done;
+    int  tried_offline_1;
+    int  tried_wiki_1;
+    int  tried_web_1;
+    int  tried_offline_2;
+    int  tried_wiki_2;
+    int  tried_web_2;
+    int  did_calc;
+    int  did_mem_write;
+    int  did_mem_read;
+    int  did_time;
+    int  did_browser;
+    int  realtime;
+    int  explicit_web;
+    int  explicit_wiki;
+    float last_score_1;
+    float last_score_2;
+    char last_calc_val[64];
+    char final_url[MAX_URL_BUF];
+    char best_obs_1[AGENT_OBS_LEN];
+    char best_obs_2[AGENT_OBS_LEN];
+    char direct_reply[MAX_REPLY_BUF / 2];
+    AgentStepLog logs[AGENT_MAX_STEPS];
+} AgentState;
+
 typedef struct {
     uint32_t magic;
     uint32_t version;
@@ -130,6 +188,18 @@ int brain_summarize_web(
 int  brain_clear_memory(BrainEngine *eng);
 int  brain_memory_count(BrainEngine *eng);
 void brain_stats(BrainEngine *eng, char *out, size_t out_cap);
+
+/* Autonomous Agent API (zero heap allocation, fixed ~5 KB scratchpad) */
+void agent_start(BrainEngine *eng, AgentState *st, const char *goal, const char *datetime_str, int web_enabled);
+int  agent_next_step(BrainEngine *eng, AgentState *st, int *tool_out, char *arg_out, size_t arg_cap,
+                     char *thought_out, size_t thought_cap);
+void agent_exec_local(BrainEngine *eng, AgentState *st, int tool, const char *arg,
+                      char *obs_out, size_t obs_cap, char *url_out, size_t url_cap, float *score_out);
+void agent_observe(AgentState *st, int tool, const char *arg, const char *thought,
+                   const char *observation, const char *url, float score);
+void agent_format_report(const AgentState *st, char *reply_out, size_t reply_cap,
+                         char *url_out, size_t url_cap);
+const char *agent_tool_name(int tool);
 
 #ifdef __cplusplus
 }

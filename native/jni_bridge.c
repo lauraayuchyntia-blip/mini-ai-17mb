@@ -6,6 +6,7 @@
 #include <string.h>
 
 static BrainEngine g_engine;
+static AgentState  g_agent;
 static int g_loaded = 0;
 
 static jobjectArray pack_response(JNIEnv *env, const BrainResponse *r) {
@@ -124,4 +125,83 @@ Java_id_miniai_app_NativeBrain_close(JNIEnv *env, jclass cls) {
         brain_close(&g_engine);
         g_loaded = 0;
     }
+}
+
+/* ---------------- Autonomous Agent JNI (Think -> Act -> Observe) ---------------- */
+
+JNIEXPORT void JNICALL
+Java_id_miniai_app_NativeBrain_agentStart(JNIEnv *env, jclass cls, jstring goal, jstring dateTime, jboolean webEnabled) {
+    (void)cls;
+    const char *g = goal ? (*env)->GetStringUTFChars(env, goal, NULL) : "";
+    const char *dt = dateTime ? (*env)->GetStringUTFChars(env, dateTime, NULL) : "";
+    agent_start(&g_engine, &g_agent, g, dt, webEnabled ? 1 : 0);
+    if (goal) (*env)->ReleaseStringUTFChars(env, goal, g);
+    if (dateTime) (*env)->ReleaseStringUTFChars(env, dateTime, dt);
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_id_miniai_app_NativeBrain_agentNextStep(JNIEnv *env, jclass cls) {
+    (void)cls;
+    int tool = TOOL_FINISH;
+    char arg[MAX_QUERY_BUF];
+    char thought[AGENT_THOUGHT_LEN];
+    agent_next_step(&g_engine, &g_agent, &tool, arg, sizeof(arg), thought, sizeof(thought));
+
+    jclass str_cls = (*env)->FindClass(env, "java/lang/String");
+    jobjectArray arr = (*env)->NewObjectArray(env, 4, str_cls, (*env)->NewStringUTF(env, ""));
+    char tbuf[16];
+    snprintf(tbuf, sizeof(tbuf), "%d", tool);
+    (*env)->SetObjectArrayElement(env, arr, 0, (*env)->NewStringUTF(env, tbuf));
+    (*env)->SetObjectArrayElement(env, arr, 1, (*env)->NewStringUTF(env, agent_tool_name(tool)));
+    (*env)->SetObjectArrayElement(env, arr, 2, (*env)->NewStringUTF(env, arg));
+    (*env)->SetObjectArrayElement(env, arr, 3, (*env)->NewStringUTF(env, thought));
+    return arr;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_id_miniai_app_NativeBrain_agentExecLocal(JNIEnv *env, jclass cls, jint tool, jstring arg) {
+    (void)cls;
+    const char *a = arg ? (*env)->GetStringUTFChars(env, arg, NULL) : "";
+    char obs[AGENT_OBS_LEN];
+    char url[MAX_URL_BUF];
+    float score = 0.0f;
+    agent_exec_local(&g_engine, &g_agent, (int)tool, a, obs, sizeof(obs), url, sizeof(url), &score);
+    if (arg) (*env)->ReleaseStringUTFChars(env, arg, a);
+
+    jclass str_cls = (*env)->FindClass(env, "java/lang/String");
+    jobjectArray arr = (*env)->NewObjectArray(env, 3, str_cls, (*env)->NewStringUTF(env, ""));
+    char sbuf[24];
+    snprintf(sbuf, sizeof(sbuf), "%.4f", score);
+    (*env)->SetObjectArrayElement(env, arr, 0, (*env)->NewStringUTF(env, obs));
+    (*env)->SetObjectArrayElement(env, arr, 1, (*env)->NewStringUTF(env, url));
+    (*env)->SetObjectArrayElement(env, arr, 2, (*env)->NewStringUTF(env, sbuf));
+    return arr;
+}
+
+JNIEXPORT void JNICALL
+Java_id_miniai_app_NativeBrain_agentObserve(JNIEnv *env, jclass cls, jint tool, jstring arg,
+                                            jstring thought, jstring obs, jstring url, jfloat score) {
+    (void)cls;
+    const char *a = arg ? (*env)->GetStringUTFChars(env, arg, NULL) : "";
+    const char *th = thought ? (*env)->GetStringUTFChars(env, thought, NULL) : "";
+    const char *ob = obs ? (*env)->GetStringUTFChars(env, obs, NULL) : "";
+    const char *u = url ? (*env)->GetStringUTFChars(env, url, NULL) : "";
+    agent_observe(&g_agent, (int)tool, a, th, ob, u, (float)score);
+    if (arg) (*env)->ReleaseStringUTFChars(env, arg, a);
+    if (thought) (*env)->ReleaseStringUTFChars(env, thought, th);
+    if (obs) (*env)->ReleaseStringUTFChars(env, obs, ob);
+    if (url) (*env)->ReleaseStringUTFChars(env, url, u);
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_id_miniai_app_NativeBrain_agentFinish(JNIEnv *env, jclass cls) {
+    (void)cls;
+    char reply[MAX_REPLY_BUF];
+    char url[MAX_URL_BUF];
+    agent_format_report(&g_agent, reply, sizeof(reply), url, sizeof(url));
+    jclass str_cls = (*env)->FindClass(env, "java/lang/String");
+    jobjectArray arr = (*env)->NewObjectArray(env, 2, str_cls, (*env)->NewStringUTF(env, ""));
+    (*env)->SetObjectArrayElement(env, arr, 0, (*env)->NewStringUTF(env, reply));
+    (*env)->SetObjectArrayElement(env, arr, 1, (*env)->NewStringUTF(env, url));
+    return arr;
 }

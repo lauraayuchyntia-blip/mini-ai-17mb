@@ -37,8 +37,8 @@ jobs:
             --feat-buckets 24576 \
             --hidden-dim 256 \
             --idf-buckets 24576 \
-            --embed-dim 192 \
-            --epochs 28
+            --embed-dim 256 \
+            --epochs 22
           ls -lh build/brain.bin
 
       - name: Compile & test Linux x86_64 CLI engine (verify RAM <= 54 MB)
@@ -171,14 +171,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v2.0.${{ github.run_number }}"
+          TAG="v2.1.${{ github.run_number }}"
           APK_MB=$(python -c "import os; print(f'{os.path.getsize(\"build/mini-ai-17mb.apk\")/(1024*1024):.2f}')")
           BRAIN_MB=$(python -c "import os; print(f'{os.path.getsize(\"build/brain.bin\")/(1024*1024):.2f}')")
           unzip -lv build/mini-ai-17mb.apk | grep brain.bin
           cat <<EOF > build/release_notes.md
-          Build otomatis GitHub Actions (Full 17 MB Edition, nol fake padding).
+          Build otomatis GitHub Actions (Full ~17 MB + Autonomous AI Agent).
           - **Ukuran APK:** ${APK_MB} MB (target ~17 MB, batas <= 17.00 MB)
-          - **Otak Offline (brain.bin):** ${BRAIN_MB} MB (INT8 Neural Intent 24576x256 + Randomized-SVD 24576x192 + ribuan artikel Wikipedia ID, Stored 0% mmap)
+          - **Otak Offline (brain.bin):** ${BRAIN_MB} MB (INT8 Neural Intent 24576x256 + Randomized-SVD 24576x256 + ribuan artikel Wikipedia ID, Stored 0% mmap)
+          - **AI Agent (Think → Act → Observe):** Otomatis pecah perintah kompleks, pilih tool (offline/wiki/web/calc/memori/jam/browser), baca hasil/error, dan retry otomatis jika gagal/kurang yakin.
           - **Streaming RAG:** Baca chunk HTTP 4 KB, buang HTML di C (buffer tetap 32 KB), simpan Top-4 kalimat relevan.
           - **RAM Budget:** <= 54 MB (engine C murni, nol AndroidX, nol WebView tertanam).
           - **Arsitektur:** ARM64 (arm64-v8a), Android 5.0+.

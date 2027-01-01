@@ -1410,3 +1410,481 @@ void brain_stats(BrainEngine *eng, char *out, size_t out_cap) {
         eng->hdr->embed_dim,
         brain_memory_count(eng));
 }
+
+/* ---------------- Autonomous AI Agent (Think -> Act -> Observe) ---------------- */
+
+const char *agent_tool_name(int tool) {
+    switch (tool) {
+        case TOOL_OFFLINE_QA:   return "offline_qa";
+        case TOOL_WIKI_SEARCH:  return "wiki_search";
+        case TOOL_WEB_SEARCH:   return "web_search";
+        case TOOL_CALC:         return "calc";
+        case TOOL_MEM_READ:     return "mem_read";
+        case TOOL_MEM_WRITE:    return "mem_write";
+        case TOOL_TIME:         return "time";
+        case TOOL_OPEN_BROWSER: return "open_browser";
+        default:                return "finish";
+    }
+}
+
+static void trim_inplace(char *s) {
+    size_t len = strlen(s);
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '?' || s[len - 1] == '.')) {
+        s[--len] = '\0';
+    }
+    char *p = s;
+    while (*p == ' ' || *p == '\t') p++;
+    if (p != s) memmove(s, p, strlen(p) + 1);
+}
+
+static const char *find_ci(const char *hay, const char *needle) {
+    size_t nlen = strlen(needle);
+    if (nlen == 0) return NULL;
+    for (const char *p = hay; *p; p++) {
+        size_t j = 0;
+        while (j < nlen && p[j]) {
+            if (tolower((unsigned char)p[j]) != tolower((unsigned char)needle[j])) break;
+            j++;
+        }
+        if (j == nlen) return p;
+    }
+    return NULL;
+}
+
+void agent_start(BrainEngine *eng, AgentState *st, const char *goal, const char *datetime_str, int web_enabled) {
+    memset(st, 0, sizeof(*st));
+    st->web_enabled = web_enabled ? 1 : 0;
+    st->max_steps = AGENT_MAX_STEPS;
+    if (!goal) goal = "";
+    str_copy_safe(st->goal, sizeof(st->goal), goal);
+    if (datetime_str) str_copy_safe(st->datetime_str, sizeof(st->datetime_str), datetime_str);
+
+    st->realtime = needs_fresh_realtime_info(goal);
+    st->explicit_web = (find_ci(goal, "cari di internet") || find_ci(goal, "cari di web") ||
+                        find_ci(goal, "googling") || find_ci(goal, "search ")) ? 1 : 0;
+    st->explicit_wiki = (find_ci(goal, "wikipedia") || find_ci(goal, "wiki ")) ? 1 : 0;
+
+    /* Check for conversational / pure direct intents when no compound task */
+    int has_compound = (find_ci(goal, " lalu ") || find_ci(goal, " kemudian ") ||
+                        find_ci(goal, "bandingkan ") || find_ci(goal, " vs ") ||
+                        find_ci(goal, " dan ingat") || find_ci(goal, " dan buka") ||
+                        find_ci(goal, " dan simpan")) ? 1 : 0;
+
+    double dummy_math = 0.0;
+    char expr_buf[128] = {0};
+    int has_math = try_eval_math(goal, &dummy_math, expr_buf, sizeof(expr_buf));
+
+    if (!has_compound && eng && eng->hdr) {
+        float conf = 0.0f;
+        int intent = predict_intent(eng, goal, &conf);
+        const char *iname = get_pool_str(eng, eng->intent_offs[intent]);
+        if (!has_math && (strcmp(iname, "greeting") == 0 || strcmp(iname, "farewell") == 0 ||
+            strcmp(iname, "thanks") == 0 || strcmp(iname, "help") == 0 ||
+            strcmp(iname, "identity") == 0 || strcmp(iname, "smalltalk") == 0)) {
+            BrainResponse br;
+            brain_process(eng, goal, datetime_str, web_enabled, &br);
+            str_copy_safe(st->direct_reply, sizeof(st->direct_reply), br.reply);
+            st->done = 1;
+            return;
+        }
+    }
+
+    /* Decompose compound goals */
+    if (find_ci(goal, "bandingkan ") || find_ci(goal, " vs ")) {
+        const char *body = goal;
+        const char *cmp = find_ci(goal, "bandingkan ");
+        if (cmp) body = cmp + 11;
+        const char *sep = find_ci(body, " dan ");
+        if (!sep) sep = find_ci(body, " vs ");
+        if (!sep) sep = find_ci(body, " dengan ");
+        if (sep) {
+            size_t l1 = (size_t)(sep - body);
+            if (l1 >= sizeof(st->sub1)) l1 = sizeof(st->sub1) - 1;
+            memcpy(st->sub1, body, l1);
+            st->sub1[l1] = '\0';
+            trim_inplace(st->sub1);
+            const char *rhs = sep;
+            if (find_ci(sep, " dengan ") == sep) rhs += 8;
+            else if (find_ci(sep, " dan ") == sep) rhs += 5;
+            else rhs += 4;
+            str_copy_safe(st->sub2, sizeof(st->sub2), rhs);
+            trim_inplace(st->sub2);
+            if (st->sub1[0] && st->sub2[0]) {
+                st->is_compare = 1;
+                st->has_second_task = 1;
+            }
+        }
+    } else if (has_math && (find_ci(goal, "ingat") || find_ci(goal, "catat") || find_ci(goal, "simpan"))) {
+        st->is_calc_then_mem = 1;
+        st->has_second_task = 1;
+        str_copy_safe(st->sub1, sizeof(st->sub1), expr_buf);
+    } else if (find_ci(goal, " lalu ") || find_ci(goal, " kemudian ")) {
+        const char *sep = find_ci(goal, " lalu ");
+        size_t slen = 6;
+        if (!sep) { sep = find_ci(goal, " kemudian "); slen = 10; }
+        if (sep) {
+            size_t l1 = (size_t)(sep - goal);
+            if (l1 >= sizeof(st->sub1)) l1 = sizeof(st->sub1) - 1;
+            memcpy(st->sub1, goal, l1);
+            st->sub1[l1] = '\0';
+            trim_inplace(st->sub1);
+            str_copy_safe(st->sub2, sizeof(st->sub2), sep + slen);
+            trim_inplace(st->sub2);
+            if (st->sub1[0] && st->sub2[0]) st->has_second_task = 1;
+        }
+    }
+
+    if (!st->sub1[0]) {
+        strip_command_prefix(goal, st->sub1, sizeof(st->sub1));
+        if (strlen(st->sub1) < 2) str_copy_safe(st->sub1, sizeof(st->sub1), goal);
+    }
+}
+
+int agent_next_step(BrainEngine *eng, AgentState *st, int *tool_out, char *arg_out, size_t arg_cap,
+                    char *thought_out, size_t thought_cap) {
+    (void)eng;
+    if (!st || st->done || st->step_count >= st->max_steps) {
+        *tool_out = TOOL_FINISH;
+        str_copy_safe(arg_out, arg_cap, "");
+        str_copy_safe(thought_out, thought_cap, "Langkah selesai, merangkum semua hasil observasi.");
+        st->done = 1;
+        return TOOL_FINISH;
+    }
+
+    /* Special compound plan: hitung -> ingat */
+    if (st->is_calc_then_mem) {
+        if (!st->did_calc) {
+            *tool_out = TOOL_CALC;
+            str_copy_safe(arg_out, arg_cap, st->sub1);
+            str_copy_safe(thought_out, thought_cap, "Langkah 1/2: Hitung ekspresi matematika dulu sebelum disimpan ke memori.");
+            return TOOL_CALC;
+        }
+        if (!st->did_mem_write) {
+            *tool_out = TOOL_MEM_WRITE;
+            snprintf(arg_out, arg_cap, "hasil %s = %s", st->sub1, st->last_calc_val);
+            str_copy_safe(thought_out, thought_cap, "Langkah 2/2: Menyimpan hasil hitungan ke memori lokal.");
+            return TOOL_MEM_WRITE;
+        }
+        *tool_out = TOOL_FINISH;
+        str_copy_safe(arg_out, arg_cap, "");
+        str_copy_safe(thought_out, thought_cap, "Kedua langkah selesai: hitung berhasil dan sudah tersimpan.");
+        st->done = 1;
+        return TOOL_FINISH;
+    }
+
+    /* Compare plan: lookup sub1 & sub2 (offline first, retry wiki/web if weak!) */
+    if (st->is_compare) {
+        if (!st->tried_offline_1) {
+            *tool_out = TOOL_OFFLINE_QA;
+            str_copy_safe(arg_out, arg_cap, st->sub1);
+            snprintf(thought_out, thought_cap, "Cari fakta pertama \"%s\" di otak offline.", st->sub1);
+            return TOOL_OFFLINE_QA;
+        }
+        if (st->last_score_1 < 0.45f && st->web_enabled && !st->tried_wiki_1) {
+            *tool_out = TOOL_WIKI_SEARCH;
+            str_copy_safe(arg_out, arg_cap, st->sub1);
+            snprintf(thought_out, thought_cap, "Skor offline \"%s\" rendah (%.2f); coba ulang lewat Wiki ID.", st->sub1, st->last_score_1);
+            return TOOL_WIKI_SEARCH;
+        }
+        if (!st->tried_offline_2) {
+            *tool_out = TOOL_OFFLINE_QA;
+            str_copy_safe(arg_out, arg_cap, st->sub2);
+            snprintf(thought_out, thought_cap, "Cari fakta kedua \"%s\" di otak offline.", st->sub2);
+            return TOOL_OFFLINE_QA;
+        }
+        if (st->last_score_2 < 0.45f && st->web_enabled && !st->tried_wiki_2) {
+            *tool_out = TOOL_WIKI_SEARCH;
+            str_copy_safe(arg_out, arg_cap, st->sub2);
+            snprintf(thought_out, thought_cap, "Skor offline \"%s\" rendah (%.2f); coba ulang lewat Wiki ID.", st->sub2, st->last_score_2);
+            return TOOL_WIKI_SEARCH;
+        }
+        *tool_out = TOOL_FINISH;
+        str_copy_safe(arg_out, arg_cap, "");
+        str_copy_safe(thought_out, thought_cap, "Kedua topik sudah terkumpul, menyusun perbandingan.");
+        st->done = 1;
+        return TOOL_FINISH;
+    }
+
+    /* Check single-task deterministic tools */
+    if (!st->did_browser && (find_ci(st->goal, "buka ") && !find_ci(st->goal, " lalu "))) {
+        char url[MAX_URL_BUF];
+        resolve_browser_url(st->goal, url, sizeof(url));
+        *tool_out = TOOL_OPEN_BROWSER;
+        str_copy_safe(arg_out, arg_cap, url);
+        str_copy_safe(thought_out, thought_cap, "Membuka tautan penuh di browser eksternal agar RAM tetap ringan.");
+        return TOOL_OPEN_BROWSER;
+    }
+
+    if (st->step_count == 0) {
+        double mv = 0.0;
+        char ex[128] = {0};
+        if (try_eval_math(st->goal, &mv, ex, sizeof(ex)) && !st->has_second_task) {
+            *tool_out = TOOL_CALC;
+            str_copy_safe(arg_out, arg_cap, ex);
+            str_copy_safe(thought_out, thought_cap, "Terdeteksi ekspresi matematika; gunakan kalkulator C.");
+            return TOOL_CALC;
+        }
+        if ((find_ci(st->goal, "jam berapa") || find_ci(st->goal, "tanggal berapa") || find_ci(st->goal, "hari apa")) && !st->has_second_task) {
+            *tool_out = TOOL_TIME;
+            str_copy_safe(arg_out, arg_cap, "");
+            str_copy_safe(thought_out, thought_cap, "Membaca waktu lokal perangkat.");
+            return TOOL_TIME;
+        }
+        if ((find_ci(st->goal, "ingat ") || find_ci(st->goal, "catat ") || find_ci(st->goal, "simpan memori")) && !st->has_second_task) {
+            char fact[MAX_MEM_LINE];
+            strip_command_prefix(st->goal, fact, sizeof(fact));
+            *tool_out = TOOL_MEM_WRITE;
+            str_copy_safe(arg_out, arg_cap, fact[0] ? fact : st->goal);
+            str_copy_safe(thought_out, thought_cap, "Menyimpan catatan ke memori lokal persisten.");
+            return TOOL_MEM_WRITE;
+        }
+        if ((find_ci(st->goal, "apa yang kamu ingat") || find_ci(st->goal, "lihat memori") || find_ci(st->goal, "cek memori") || find_ci(st->goal, "daftar ingatan")) && !st->has_second_task) {
+            *tool_out = TOOL_MEM_READ;
+            str_copy_safe(arg_out, arg_cap, "");
+            str_copy_safe(thought_out, thought_cap, "Membaca daftar catatan dari memori lokal.");
+            return TOOL_MEM_READ;
+        }
+    }
+
+    if (st->did_calc || st->did_time || st->did_mem_write || st->did_mem_read || st->did_browser) {
+        if (st->has_second_task && st->sub2[0] && !st->tried_offline_2 && find_ci(st->sub2, "ingat")) {
+            char fact[MAX_MEM_LINE];
+            strip_command_prefix(st->sub2, fact, sizeof(fact));
+            *tool_out = TOOL_MEM_WRITE;
+            str_copy_safe(arg_out, arg_cap, fact[0] ? fact : st->sub2);
+            str_copy_safe(thought_out, thought_cap, "Menjalankan langkah kedua: simpan hasil ke memori.");
+            st->has_second_task = 0;
+            return TOOL_MEM_WRITE;
+        }
+        if (st->has_second_task && st->sub2[0] && !st->did_browser && find_ci(st->sub2, "buka")) {
+            char url[MAX_URL_BUF];
+            resolve_browser_url(st->sub2, url, sizeof(url));
+            *tool_out = TOOL_OPEN_BROWSER;
+            str_copy_safe(arg_out, arg_cap, url);
+            str_copy_safe(thought_out, thought_cap, "Menjalankan langkah kedua: buka hasil di browser.");
+            st->has_second_task = 0;
+            return TOOL_OPEN_BROWSER;
+        }
+        *tool_out = TOOL_FINISH;
+        str_copy_safe(arg_out, arg_cap, "");
+        str_copy_safe(thought_out, thought_cap, "Tugas sudah selesai dijalankan.");
+        st->done = 1;
+        return TOOL_FINISH;
+    }
+
+    /* Knowledge / Web / Wiki retrieval with automatic retry loop! */
+    if (!st->realtime && !st->explicit_web && !st->tried_offline_1) {
+        *tool_out = TOOL_OFFLINE_QA;
+        str_copy_safe(arg_out, arg_cap, st->sub1);
+        snprintf(thought_out, thought_cap, "Cek otak offline (~16.8 MB) dulu untuk \"%s\".", st->sub1);
+        return TOOL_OFFLINE_QA;
+    }
+
+    if (st->tried_offline_1 && st->last_score_1 >= (st->explicit_wiki ? 0.56f : 0.46f) && !st->realtime && !st->explicit_web) {
+        if (st->has_second_task && find_ci(st->sub2, "buka") && !st->did_browser) {
+            char url[MAX_URL_BUF];
+            if (st->final_url[0]) str_copy_safe(url, sizeof(url), st->final_url);
+            else resolve_browser_url(st->sub2, url, sizeof(url));
+            *tool_out = TOOL_OPEN_BROWSER;
+            str_copy_safe(arg_out, arg_cap, url);
+            str_copy_safe(thought_out, thought_cap, "Fakta ditemukan; lanjut buka sumber di browser.");
+            return TOOL_OPEN_BROWSER;
+        }
+        *tool_out = TOOL_FINISH;
+        str_copy_safe(arg_out, arg_cap, "");
+        snprintf(thought_out, thought_cap, "Skor otak offline tinggi (%.2f); siap menjawab.", st->last_score_1);
+        st->done = 1;
+        return TOOL_FINISH;
+    }
+
+    if (st->web_enabled) {
+        if (st->explicit_wiki && !st->tried_wiki_1) {
+            *tool_out = TOOL_WIKI_SEARCH;
+            str_copy_safe(arg_out, arg_cap, st->sub1);
+            str_copy_safe(thought_out, thought_cap, "User minta Wikipedia; panggil API Wikipedia ID streaming.");
+            return TOOL_WIKI_SEARCH;
+        }
+        if ((st->realtime || st->explicit_web) && !st->tried_web_1) {
+            *tool_out = TOOL_WEB_SEARCH;
+            str_copy_safe(arg_out, arg_cap, st->sub1);
+            str_copy_safe(thought_out, thought_cap, "Butuh info terbaru/web; panggil Streaming RAG DuckDuckGo Lite.");
+            return TOOL_WEB_SEARCH;
+        }
+        if (!st->tried_wiki_1) {
+            *tool_out = TOOL_WIKI_SEARCH;
+            str_copy_safe(arg_out, arg_cap, st->sub1);
+            snprintf(thought_out, thought_cap, "Otak offline kurang yakin (%.2f); berpikir ulang -> coba Wikipedia ID.", st->last_score_1);
+            return TOOL_WIKI_SEARCH;
+        }
+        if (!st->tried_web_1 && st->last_score_1 < 0.35f) {
+            *tool_out = TOOL_WEB_SEARCH;
+            str_copy_safe(arg_out, arg_cap, st->sub1);
+            str_copy_safe(thought_out, thought_cap, "Wiki tidak cukup/gagal; retry otomatis lewat Web Search streaming.");
+            return TOOL_WEB_SEARCH;
+        }
+    }
+
+    *tool_out = TOOL_FINISH;
+    str_copy_safe(arg_out, arg_cap, "");
+    str_copy_safe(thought_out, thought_cap, "Hasil terbaik sudah dikumpulkan; menyusun jawaban akhir.");
+    st->done = 1;
+    return TOOL_FINISH;
+}
+
+void agent_exec_local(BrainEngine *eng, AgentState *st, int tool, const char *arg,
+                      char *obs_out, size_t obs_cap, char *url_out, size_t url_cap, float *score_out) {
+    obs_out[0] = '\0';
+    if (url_out && url_cap > 0) url_out[0] = '\0';
+    if (score_out) *score_out = 0.0f;
+
+    if (tool == TOOL_OFFLINE_QA) {
+        float sc = 0.0f;
+        int idx = search_offline_qa(eng, arg, &sc);
+        if (score_out) *score_out = sc;
+        if (idx >= 0 && sc >= 0.25f) {
+            const QAMeta *m = &eng->qa_meta[idx];
+            str_copy_safe(obs_out, obs_cap, get_pool_str(eng, m->a_off));
+            if (url_out && url_cap > 0) str_copy_safe(url_out, url_cap, get_pool_str(eng, m->url_off));
+        } else {
+            snprintf(obs_out, obs_cap, "Tidak ditemukan kecocokan kuat (skor %.2f).", sc);
+        }
+    } else if (tool == TOOL_CALC) {
+        double v = 0.0;
+        char ex[128] = {0};
+        if (try_eval_math(arg, &v, ex, sizeof(ex))) {
+            if (fabs(v - round(v)) < 1e-9 && fabs(v) < 1e15) {
+                snprintf(st->last_calc_val, sizeof(st->last_calc_val), "%.0f", round(v));
+            } else {
+                snprintf(st->last_calc_val, sizeof(st->last_calc_val), "%.6g", v);
+            }
+            snprintf(obs_out, obs_cap, "Hasil %s = %s", ex, st->last_calc_val);
+            if (score_out) *score_out = 1.0f;
+        } else {
+            str_copy_safe(obs_out, obs_cap, "ERROR: Ekspresi matematika tidak valid.");
+        }
+    } else if (tool == TOOL_MEM_WRITE) {
+        if (brain_save_memory(eng, arg)) {
+            snprintf(obs_out, obs_cap, "Tersimpan ke memori lokal: \"%s\" (%d/%d).", arg, brain_memory_count(eng), MAX_MEM_ENTRIES);
+            if (score_out) *score_out = 1.0f;
+        } else {
+            str_copy_safe(obs_out, obs_cap, "ERROR: Gagal menulis memori lokal.");
+        }
+    } else if (tool == TOOL_MEM_READ) {
+        char mems[AGENT_OBS_LEN];
+        int cnt = brain_read_memories(eng, mems, sizeof(mems));
+        if (cnt == 0) str_copy_safe(obs_out, obs_cap, "Memori lokal masih kosong.");
+        else snprintf(obs_out, obs_cap, "%d catatan:\n%s", cnt, mems);
+        if (score_out) *score_out = 1.0f;
+    } else if (tool == TOOL_TIME) {
+        snprintf(obs_out, obs_cap, "Waktu lokal: %s", st->datetime_str[0] ? st->datetime_str : "tidak tersedia");
+        if (score_out) *score_out = 1.0f;
+    } else if (tool == TOOL_OPEN_BROWSER) {
+        if (url_out && url_cap > 0) str_copy_safe(url_out, url_cap, arg);
+        snprintf(obs_out, obs_cap, "Arahkan ke browser eksternal: %s", arg);
+        if (score_out) *score_out = 1.0f;
+    }
+}
+
+void agent_observe(AgentState *st, int tool, const char *arg, const char *thought,
+                   const char *observation, const char *url, float score) {
+    if (!st) return;
+    if (st->step_count < AGENT_MAX_STEPS) {
+        AgentStepLog *lg = &st->logs[st->step_count];
+        lg->tool = tool;
+        str_copy_safe(lg->arg, sizeof(lg->arg), arg);
+        str_copy_safe(lg->thought, sizeof(lg->thought), thought);
+        str_copy_safe(lg->observation, sizeof(lg->observation), observation);
+        st->step_count++;
+    }
+    if (url && *url) str_copy_safe(st->final_url, sizeof(st->final_url), url);
+
+    int is_sub2 = (st->is_compare && st->sub2[0] && strcmp(arg, st->sub2) == 0);
+    if (tool == TOOL_OFFLINE_QA) {
+        if (is_sub2) {
+            st->tried_offline_2 = 1;
+            st->last_score_2 = score;
+            if (score >= 0.25f) str_copy_safe(st->best_obs_2, sizeof(st->best_obs_2), observation);
+        } else {
+            st->tried_offline_1 = 1;
+            st->last_score_1 = score;
+            if (score >= 0.25f) str_copy_safe(st->best_obs_1, sizeof(st->best_obs_1), observation);
+        }
+    } else if (tool == TOOL_WIKI_SEARCH) {
+        if (is_sub2) {
+            st->tried_wiki_2 = 1;
+            if (score > 0.0f) { st->last_score_2 = 0.85f; str_copy_safe(st->best_obs_2, sizeof(st->best_obs_2), observation); }
+        } else {
+            st->tried_wiki_1 = 1;
+            if (score > 0.0f) { st->last_score_1 = 0.85f; str_copy_safe(st->best_obs_1, sizeof(st->best_obs_1), observation); }
+            else st->last_score_1 = 0.0f;
+        }
+    } else if (tool == TOOL_WEB_SEARCH) {
+        st->tried_web_1 = 1;
+        if (score > 0.0f) { st->last_score_1 = 0.90f; str_copy_safe(st->best_obs_1, sizeof(st->best_obs_1), observation); }
+        else st->last_score_1 = 0.0f;
+    } else if (tool == TOOL_CALC) {
+        st->did_calc = 1;
+        str_copy_safe(st->best_obs_1, sizeof(st->best_obs_1), observation);
+    } else if (tool == TOOL_MEM_WRITE) {
+        st->did_mem_write = 1;
+        if (!st->is_calc_then_mem) str_copy_safe(st->best_obs_1, sizeof(st->best_obs_1), observation);
+        else str_copy_safe(st->best_obs_2, sizeof(st->best_obs_2), observation);
+    } else if (tool == TOOL_MEM_READ) {
+        st->did_mem_read = 1;
+        str_copy_safe(st->best_obs_1, sizeof(st->best_obs_1), observation);
+    } else if (tool == TOOL_TIME) {
+        st->did_time = 1;
+        str_copy_safe(st->best_obs_1, sizeof(st->best_obs_1), observation);
+    } else if (tool == TOOL_OPEN_BROWSER) {
+        st->did_browser = 1;
+        if (!st->best_obs_1[0]) str_copy_safe(st->best_obs_1, sizeof(st->best_obs_1), observation);
+    }
+}
+
+void agent_format_report(const AgentState *st, char *reply_out, size_t reply_cap,
+                         char *url_out, size_t url_cap) {
+    reply_out[0] = '\0';
+    if (url_out && url_cap > 0) str_copy_safe(url_out, url_cap, st->final_url);
+
+    if (st->direct_reply[0]) {
+        str_copy_safe(reply_out, reply_cap, st->direct_reply);
+        return;
+    }
+
+    char head[64];
+    snprintf(head, sizeof(head), "Agent Trace (%d langkah):\n", st->step_count);
+    str_append_safe(reply_out, reply_cap, head);
+
+    for (int i = 0; i < st->step_count; i++) {
+        char line[384];
+        char short_obs[120];
+        str_copy_safe(short_obs, sizeof(short_obs), st->logs[i].observation);
+        for (char *p = short_obs; *p; p++) if (*p == '\n' || *p == '\r') *p = ' ';
+        snprintf(line, sizeof(line), "%d. [THINK] %s\n   [ACT] %s(\"%s\")\n   [OBS] %s\n",
+                 i + 1, st->logs[i].thought, agent_tool_name(st->logs[i].tool),
+                 st->logs[i].arg, short_obs);
+        str_append_safe(reply_out, reply_cap, line);
+    }
+
+    str_append_safe(reply_out, reply_cap, "\nJawaban:\n");
+    if (st->is_compare) {
+        if (st->best_obs_1[0]) {
+            str_append_safe(reply_out, reply_cap, "• ");
+            str_append_safe(reply_out, reply_cap, st->best_obs_1);
+            str_append_safe(reply_out, reply_cap, "\n");
+        }
+        if (st->best_obs_2[0]) {
+            str_append_safe(reply_out, reply_cap, "• ");
+            str_append_safe(reply_out, reply_cap, st->best_obs_2);
+        }
+    } else if (st->is_calc_then_mem) {
+        str_append_safe(reply_out, reply_cap, st->best_obs_1);
+        str_append_safe(reply_out, reply_cap, "\n");
+        str_append_safe(reply_out, reply_cap, st->best_obs_2);
+    } else if (st->best_obs_1[0]) {
+        str_append_safe(reply_out, reply_cap, st->best_obs_1);
+    } else {
+        str_append_safe(reply_out, reply_cap,
+            "Belum menemukan jawaban yang kuat. Coba aktifkan Web: ON atau ketik \"buka <topik>\" untuk membuka browser.");
+    }
+}

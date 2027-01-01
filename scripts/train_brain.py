@@ -19,6 +19,7 @@ import time
 import urllib.parse
 import urllib.request
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import numpy as np
 
@@ -244,8 +245,10 @@ def fetch_wiki_corpus(
     categories: list[str],
     max_text_bytes: int,
     max_items: int,
+    max_seconds: int = 150,
 ) -> list[dict]:
-    headers = {"User-Agent": "MiniAI17MB-Trainer/2.0 (https://github.com/lauraayuchyntia-blip/mini-ai-17mb)"}
+    t0 = time.monotonic()
+    headers = {"User-Agent": "MiniAI17MB-Trainer/2.1 (https://github.com/lauraayuchyntia-blip/mini-ai-17mb)"}
     seen_titles = set()
     titles_queue: list[str] = []
 
@@ -261,11 +264,9 @@ def fetch_wiki_corpus(
     for t in seed_topics:
         add_title(t)
 
-    # 1. Harvest titles from diverse Indonesian Wikipedia categories
-    print(f"[wiki] Discovering titles from {len(categories)} Indonesian categories...")
-    for cat in categories:
-        if len(titles_queue) >= max_items + 1000:
-            break
+    # 1. Harvest titles from diverse Indonesian Wikipedia categories in parallel
+    print(f"[wiki] Discovering titles from {len(categories)} Indonesian categories...", flush=True)
+    def fetch_cat(cat: str) -> list[str]:
         params = urllib.parse.urlencode({
             "action": "query",
             "format": "json",
@@ -276,44 +277,28 @@ def fetch_wiki_corpus(
             "cmlimit": "150",
         })
         try:
-            data = api_get_json(f"https://id.wikipedia.org/w/api.php?{params}", headers, timeout=12)
-            for m in data.get("query", {}).get("categorymembers", []):
-                add_title(m.get("title", ""))
-        except Exception as e:
-            print(f"[wiki] cat {cat} skipped: {e}", file=sys.stderr)
-        time.sleep(0.05)
+            data = api_get_json(f"https://id.wikipedia.org/w/api.php?{params}", headers, timeout=8)
+            return [m.get("title", "") for m in data.get("query", {}).get("categorymembers", [])]
+        except Exception:
+            return []
 
-    # 2. Fetch popular/general random articles to fill remaining budget with rich Indonesian facts
-    print(f"[wiki] Collected {len(titles_queue)} candidate titles; topping up with general articles...")
-    random_rounds = 0
-    while len(titles_queue) < max_items + 500 and random_rounds < 30:
-        random_rounds += 1
-        params = urllib.parse.urlencode({
-            "action": "query",
-            "format": "json",
-            "list": "random",
-            "rnnamespace": "0",
-            "rnlimit": "100",
-        })
-        try:
-            data = api_get_json(f"https://id.wikipedia.org/w/api.php?{params}", headers, timeout=12)
-            for m in data.get("query", {}).get("random", []):
-                add_title(m.get("title", ""))
-        except Exception as e:
-            print(f"[wiki] random round skipped: {e}", file=sys.stderr)
-            break
-        time.sleep(0.05)
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for titles in ex.map(fetch_cat, categories):
+            for t in titles:
+                add_title(t)
+            if time.monotonic() - t0 > 35:
+                break
 
-    # 3. Fetch full extracts in batches of 20 until max_text_bytes or max_items reached
+    print(f"[wiki] Collected {len(titles_queue)} candidate titles in {time.monotonic()-t0:.1f}s", flush=True)
+
+    # 2. Fetch extracts in polite parallel batches with a hard wall-clock budget
     records: list[dict] = []
     seen_rec = set()
     est_bytes = 0
     batch_size = 20
+    batches = [titles_queue[i:i + batch_size] for i in range(0, len(titles_queue), batch_size)]
 
-    for i in range(0, len(titles_queue), batch_size):
-        if len(records) >= max_items or est_bytes >= max_text_bytes:
-            break
-        batch = titles_queue[i:i + batch_size]
+    def fetch_batch(batch: list[str]) -> list[dict]:
         params = urllib.parse.urlencode({
             "action": "query",
             "format": "json",
@@ -321,40 +306,52 @@ def fetch_wiki_corpus(
             "inprop": "url",
             "exintro": "1",
             "explaintext": "1",
-            "exsentences": "5",
+            "exchars": "900",
             "exlimit": "20",
             "redirects": "1",
             "titles": "|".join(batch),
         })
         try:
-            data = api_get_json(f"https://id.wikipedia.org/w/api.php?{params}", headers, timeout=15)
-            pages = data.get("query", {}).get("pages", {})
-            for _, p in pages.items():
+            data = api_get_json(f"https://id.wikipedia.org/w/api.php?{params}", headers, timeout=10)
+            out = []
+            for _, p in data.get("query", {}).get("pages", {}).items():
                 if "missing" in p:
                     continue
                 rec = make_wiki_record(p.get("title", ""), p.get("extract", ""), p.get("fullurl", ""))
-                if rec is None:
-                    continue
-                key = rec["a"][:48].lower()
-                if key in seen_rec:
-                    continue
-                rec_bytes = (
-                    len(rec["q"].encode("utf-8", "ignore"))
-                    + len(rec["a"].encode("utf-8", "ignore"))
-                    + len(rec["k"].encode("utf-8", "ignore"))
-                    + len(rec["url"].encode("utf-8", "ignore"))
-                    + 4
-                )
-                if est_bytes + rec_bytes > max_text_bytes:
-                    break
-                seen_rec.add(key)
-                records.append(rec)
-                est_bytes += rec_bytes
-        except Exception as e:
-            print(f"[wiki] batch {i // batch_size} skipped: {e}", file=sys.stderr)
-        if (i // batch_size) % 25 == 0:
-            print(f"[wiki] progress: {len(records)} articles, {est_bytes / (1024*1024):.2f} MB text")
-        time.sleep(0.05)
+                if rec is not None:
+                    out.append(rec)
+            return out
+        except Exception:
+            return []
+
+    done_batches = 0
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        # Submit in chunks so we stop immediately when byte or time budget is hit
+        wave_size = 16
+        for w_start in range(0, len(batches), wave_size):
+            if len(records) >= max_items or est_bytes >= max_text_bytes or (time.monotonic() - t0) >= max_seconds:
+                break
+            wave = batches[w_start:w_start + wave_size]
+            futs = [ex.submit(fetch_batch, b) for b in wave]
+            for fut in as_completed(futs):
+                done_batches += 1
+                for rec in fut.result():
+                    key = rec["a"][:48].lower()
+                    if key in seen_rec:
+                        continue
+                    rec_bytes = (
+                        len(rec["q"].encode("utf-8", "ignore"))
+                        + len(rec["a"].encode("utf-8", "ignore"))
+                        + len(rec["k"].encode("utf-8", "ignore"))
+                        + len(rec["url"].encode("utf-8", "ignore"))
+                        + 4
+                    )
+                    if est_bytes + rec_bytes > max_text_bytes or len(records) >= max_items:
+                        break
+                    seen_rec.add(key)
+                    records.append(rec)
+                    est_bytes += rec_bytes
+            print(f"[wiki] wave done ({done_batches}/{len(batches)}): {len(records)} articles, {est_bytes/(1024*1024):.2f} MB, {time.monotonic()-t0:.1f}s", flush=True)
 
     return records
 

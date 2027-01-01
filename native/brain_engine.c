@@ -732,28 +732,76 @@ static int search_offline_qa(const BrainEngine *eng, const char *query, float *b
         for (uint32_t j = 0; j < ed; j++) qvec[j] *= inv;
     }
 
-    int best_idx = -1;
-    float best_score = 0.0f;
+    /* Pass 1: Fast vectorized-friendly INT8 cosine scan + keep Top-200 candidates (zero heap!) */
+    enum { MAX_CAND = 200 };
+    int   cand_idx[MAX_CAND];
+    float cand_cos[MAX_CAND];
+    int   n_cand = 0;
 
     for (uint32_t i = 0; i < h->num_qa; i++) {
-        /* Neural/SVD Cosine similarity */
         const int8_t *dvec = eng->qa_emb + (size_t)i * ed;
         float dot = 0.0f;
         for (uint32_t j = 0; j < ed; j++) dot += qvec[j] * (float)dvec[j];
         float cos_sim = dot * eng->qa_meta[i].emb_norm;
         if (cos_sim < 0.0f) cos_sim = 0.0f;
 
-        /* Exact/BM25-inspired lexical match against title/question + keywords */
+        if (n_cand < MAX_CAND) {
+            cand_idx[n_cand] = (int)i;
+            cand_cos[n_cand] = cos_sim;
+            n_cand++;
+        } else {
+            /* Replace smallest candidate if better */
+            int min_pos = 0;
+            float min_val = cand_cos[0];
+            for (int c = 1; c < MAX_CAND; c++) {
+                if (cand_cos[c] < min_val) { min_val = cand_cos[c]; min_pos = c; }
+            }
+            if (cos_sim > min_val) {
+                cand_idx[min_pos] = (int)i;
+                cand_cos[min_pos] = cos_sim;
+            }
+        }
+    }
+
+    /* Pass 2: Always include exact title/question first-token hits + lexical IDF rescoring */
+    float total_w = 0.0f;
+    float qweights[32];
+    for (int t = 0; t < n_raw; t++) {
+        uint32_t b = fnv1a_prefix("t:", qstrs[t], strlen(qstrs[t])) % h->num_idf_buckets;
+        qweights[t] = eng->idf[b];
+        total_w += qweights[t];
+    }
+
+    int best_idx = -1;
+    float best_score = 0.0f;
+
+    /* Fast exact check across all docs for short title match (cheap strncmp/strstr on q_off) */
+    for (uint32_t i = 0; i < h->num_qa; i++) {
         const char *qstr = get_pool_str(eng, eng->qa_meta[i].q_off);
         const char *kstr = get_pool_str(eng, eng->qa_meta[i].k_off);
-        float hits = 0.0f;
-        float total_w = 0.0f;
+        int quick_hit = 0;
         for (int t = 0; t < n_raw; t++) {
-            uint32_t b = fnv1a_prefix("t:", qstrs[t], strlen(qstrs[t])) % h->num_idf_buckets;
-            float w = eng->idf[b];
-            total_w += w;
-            if (word_present_in(qstr, qstrs[t])) hits += w * 1.15f;
-            else if (word_present_in(kstr, qstrs[t])) hits += w * 0.85f;
+            if (strstr(qstr, qstrs[t]) != NULL) { quick_hit = 1; break; }
+        }
+        int in_cand = 0;
+        float cos_sim = 0.0f;
+        for (int c = 0; c < n_cand; c++) {
+            if (cand_idx[c] == (int)i) { in_cand = 1; cos_sim = cand_cos[c]; break; }
+        }
+        if (!quick_hit && !in_cand) continue;
+
+        if (!in_cand) {
+            const int8_t *dvec = eng->qa_emb + (size_t)i * ed;
+            float dot = 0.0f;
+            for (uint32_t j = 0; j < ed; j++) dot += qvec[j] * (float)dvec[j];
+            cos_sim = dot * eng->qa_meta[i].emb_norm;
+            if (cos_sim < 0.0f) cos_sim = 0.0f;
+        }
+
+        float hits = 0.0f;
+        for (int t = 0; t < n_raw; t++) {
+            if (word_present_in(qstr, qstrs[t])) hits += qweights[t] * 1.15f;
+            else if (word_present_in(kstr, qstrs[t])) hits += qweights[t] * 0.85f;
         }
         float lex_score = (total_w > 0.0f) ? (hits / total_w) : 0.0f;
         if (lex_score > 1.0f) lex_score = 1.0f;

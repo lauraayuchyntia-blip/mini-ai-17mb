@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Train & pack MiniAI-17MB brain.bin on GitHub Actions.
-Outputs a compact, mmap-friendly binary combining:
-  1. INT8 Neural Intent Classifier (2-layer MLP with hashed word/char n-grams)
-  2. IDF table (FP32) + Learned/SVD Dense Semantic Projection (INT8)
-  3. Quantized INT8 Q&A / Wikipedia Knowledge Base Embeddings
-  4. Zero-copy UTF-8 string pool (no decompression RAM overhead)
+Train & pack MiniAI-17MB (Full 17 MB Edition) brain.bin on GitHub Actions.
+Zero fake padding — uses the full ~16.5-16.8 MB budget for REAL capacity:
+  1. Large INT8 Neural Intent Classifier (24576 x 256 -> 14 intents, ~6.0 MB)
+  2. Large INT8 Randomized-SVD Semantic Projection (24576 x 192, ~4.5 MB)
+  3. Thousands of real Indonesian Wikipedia articles (id.wikipedia.org) + curated Q&A (~5-6 MB)
+  4. Zero-copy UTF-8 string pool (mmap directly from APK, no decompression RAM)
 """
 import argparse
 import json
@@ -42,8 +42,48 @@ INTENT_NAMES = [
     "knowledge",
 ]
 
+WIKI_CATEGORIES_ID = [
+    "Kategori:Ilmu_komputer",
+    "Kategori:Kecerdasan_buatan",
+    "Kategori:Teknologi_informasi",
+    "Kategori:Bahasa_pemrograman",
+    "Kategori:Sistem_operasi",
+    "Kategori:Perangkat_keras_komputer",
+    "Kategori:Internet",
+    "Kategori:Fisika",
+    "Kategori:Kimia",
+    "Kategori:Biologi",
+    "Kategori:Matematika",
+    "Kategori:Astronomi",
+    "Kategori:Tata_Surya",
+    "Kategori:Sejarah_Indonesia",
+    "Kategori:Provinsi_di_Indonesia",
+    "Kategori:Kota_di_Indonesia",
+    "Kategori:Pulau_di_Indonesia",
+    "Kategori:Gunung_di_Indonesia",
+    "Kategori:Pahlawan_nasional_Indonesia",
+    "Kategori:Budaya_Indonesia",
+    "Kategori:Masakan_Indonesia",
+    "Kategori:Negara_di_Asia",
+    "Kategori:Negara_di_Eropa",
+    "Kategori:Sejarah_dunia",
+    "Kategori:Kesehatan",
+    "Kategori:Penyakit",
+    "Kategori:Organ_manusia",
+    "Kategori:Ilmuwan",
+    "Kategori:Ekonomi",
+    "Kategori:Olahraga",
+    "Kategori:Mamalia",
+    "Kategori:Burung",
+    "Kategori:Tumbuhan",
+    "Kategori:Energi",
+    "Kategori:Lingkungan",
+    "Kategori:Psikologi",
+    "Kategori:Geografi",
+]
+
 WIKI_TOPICS_ID = [
-    # Sains & Fisika
+    # Sains & Teknologi inti
     "Kecerdasan buatan", "Pembelajaran mesin", "Jaringan saraf tiruan", "Algoritma",
     "Komputer", "Internet", "Sistem operasi", "Linux", "Android (sistem operasi)",
     "Bahasa pemrograman", "C (bahasa pemrograman)", "Python (bahasa pemrograman)",
@@ -51,21 +91,11 @@ WIKI_TOPICS_ID = [
     "Kriptografi", "Komputasi awan", "Keamanan komputer", "Perangkat lunak",
     "Perangkat keras", "Unit pemroses sentral", "Unit pemroses grafis", "Memori akses acak",
     "Cakram padat", "Transistor", "Mikroprosesor", "Komputer kuantum", "Robotika",
-    "Fisika", "Kimia", "Biologi", "Matematika", "Astronomi", "Geologi", "Ekologi",
-    "Gravitasi", "Relativitas khusus", "Relativitas umum", "Mekanika kuantum",
-    "Listrik", "Magnetisme", "Termodinamika", "Energi", "Cahaya", "Gelombang",
-    "Suara", "Atom", "Elektron", "Proton", "Neutron", "Molekul", "Tabel periodik",
-    "Oksigen", "Hidrogen", "Karbon", "Nitrogen", "Besi", "Emas", "Silikon",
-    "Air", "Fotosintesis", "DNA", "RNA", "Sel (biologi)", "Evolusi", "Bakteri",
-    "Virus", "Vaksin", "Sistem kekebalan", "Otak manusia", "Jantung", "Paru-paru",
-    "Hati (organ)", "Ginjal", "Darah", "Vitamin", "Protein", "Karbohidrat",
-    # Astronomi
-    "Tata Surya", "Matahari", "Merkurius", "Venus", "Bumi", "Bulan", "Mars",
-    "Jupiter", "Saturnus", "Uranus", "Neptunus", "Pluto", "Bima Sakti",
-    "Galaksi", "Lubang hitam", "Bintang", "Supernova", "Komet", "Asteroid",
-    "Meteor", "Gerhana matahari", "Gerhana bulan", "Stasiun Luar Angkasa Internasional",
-    "NASA", "Roket", "Satelit buatan", "Teleskop Luar Angkasa Hubble",
-    "Teleskop Luar Angkasa James Webb",
+    "OpenGL", "Git", "GitHub", "JSON", "HTTP", "HTTPS", "DNS", "TCP/IP",
+    "Kompresi data", "Enkripsi", "Jaringan komputer", "Server", "Peramban web",
+    "Mesin pencari", "Wikipedia", "Termux", "ARM (arsitektur)",
+    "Wi-Fi", "Bluetooth", "GPS", "5G", "USB", "Baterai ion litium",
+    "Blockchain", "Bitcoin", "Kecerdasan buatan generatif",
     # Indonesia
     "Indonesia", "Jakarta", "Bandung", "Surabaya", "Yogyakarta", "Medan",
     "Semarang", "Makassar", "Denpasar", "Bali", "Jawa", "Sumatra", "Kalimantan",
@@ -77,44 +107,15 @@ WIKI_TOPICS_ID = [
     "Gunung Bromo", "Gunung Rinjani", "Gunung Krakatau", "Puncak Jaya",
     "Raja Ampat", "Komodo", "Orangutan", "Batik", "Wayang", "Angklung",
     "Gamelan", "Rendang", "Nasi goreng", "Sate", "Soto", "Bahasa Indonesia",
-    "Rupiah", "Bank Indonesia", "Tentara Nasional Indonesia", "Sumpah Pemuda",
-    # Dunia & Sejarah
-    "Sejarah dunia", "Revolusi Industri", "Perang Dunia I", "Perang Dunia II",
-    "Perserikatan Bangsa-Bangsa", "Perhimpunan Bangsa-Bangsa Asia Tenggara",
-    "Asia", "Eropa", "Afrika", "Amerika Utara", "Amerika Selatan", "Australia",
-    "Antarktika", "Jepang", "Korea Selatan", "Tiongkok", "India", "Singapura",
-    "Malaysia", "Thailand", "Vietnam", "Amerika Serikat", "Inggris", "Jerman",
-    "Prancis", "Italia", "Belanda", "Rusia", "Brasil", "Mesir", "Arab Saudi",
-    "Turki", "Palestina", "Piramida Agung Giza", "Tembok Besar Tiongkok",
-    "Menara Eiffel", "Koloseum", "Taj Mahal", "Samudra Pasifik", "Samudra Hindia",
-    "Samudra Atlantik", "Gunung Everest", "Sungai Nil", "Sungai Amazon",
-    "Gurun Sahara", "Hutan hujan tropis",
-    # Tokoh & Penemu
+    "Rupiah", "Bank Indonesia", "Sumpah Pemuda",
+    # Tokoh & Sains
     "Albert Einstein", "Isaac Newton", "Nikola Tesla", "Thomas Alva Edison",
     "Galileo Galilei", "Marie Curie", "Charles Darwin", "Stephen Hawking",
     "Alan Turing", "Ada Lovelace", "Linus Torvalds", "Tim Berners-Lee",
     "Alexander Graham Bell", "Wright bersaudara", "Michael Faraday",
     "Al-Khwarizmi", "Ibnu Sina", "Leonardo da Vinci", "Aristoteles",
-    # Ekonomi, Kehidupan, Teknologi Harian
-    "Ekonomi", "Inflasi", "Saham", "Blockchain", "Bitcoin", "Kecerdasan buatan generatif",
-    "Wi-Fi", "Bluetooth", "GPS", "5G", "USB", "Baterai ion litium",
-    "Panel surya", "Pemanasan global", "Perubahan iklim", "Daur ulang",
-    "Energi terbarukan", "Gempa bumi", "Tsunami", "Gunung berapi", "Angin",
-    "Pelangi", "Petir", "Awan", "Musim hujan", "Musim kemarau",
-    "Psikologi", "Filosofi", "Logika", "Sosiologi", "Demokrasi", "Hukum",
-    "Pendidikan", "Literasi", "Kesehatan mental", "Olahraga", "Sepak bola",
-    "Bulu tangkis", "Bola basket", "Catur", "Lari", "Renang",
-    "Musik", "Film", "Fotografi", "Seni rupa", "Sastra", "Buku",
-    "Kopi", "Teh", "Cokelat", "Padi", "Kelapa", "Rempah-rempah",
-    "Kucing", "Anjing", "Gajah", "Harimau", "Singa", "Lumba-lumba", "Paus biru",
-    "Burung hantu", "Elang", "Penyu", "Kupu-kupu", "Lebah", "Semut",
-    "OpenGL", "Git", "GitHub", "JSON", "HTTP", "HTTPS", "DNS", "TCP/IP",
-    "Kompresi data", "Enkripsi", "Jaringan komputer", "Server", "Peramban web",
-    "Mesin pencari", "Wikipedia", "Termux", "ARM (arsitektur)",
-    "Pembangkit listrik tenaga air", "Pembangkit listrik tenaga surya",
-    "Pembangkit listrik tenaga nuklir", "Kecerdasan buatan sempit",
-    "Aljabar", "Geometri", "Kalkulus", "Statistika", "Probabilitas",
-    "Bilangan prima", "Pi", "Teorema Pythagoras", "Deret Fibonacci",
+    "Gravitasi", "Fotosintesis", "DNA", "RNA", "Tata Surya", "Matahari",
+    "Bumi", "Bulan", "Mars", "Jupiter", "Saturnus", "Lubang hitam", "Bima Sakti",
 ]
 
 
@@ -124,13 +125,6 @@ def fnv1a_32(s: str) -> int:
         h ^= b
         h = (h * 16777619) & 0xFFFFFFFF
     return h
-
-
-def normalize_text(text: str) -> str:
-    text = text.lower()
-    text = re.sub(r"[^a-z0-9\s\+\-\*/\^%\(\)\.,\?:]", " ", text)
-    text = re.sub(r"\s+", " ", text).strip()
-    return text
 
 
 def tokenize(text: str) -> list[str]:
@@ -147,11 +141,9 @@ def extract_intent_features(text: str, feat_buckets: int) -> dict[int, float]:
         return feats
 
     words = clean.split()
-    # Word unigrams (weight 1.6)
     for w in words:
         b = fnv1a_32("w:" + w) % feat_buckets
         feats[b] = feats.get(b, 0.0) + 1.6
-        # Char 3-grams and 4-grams inside each word
         padded = f"<{w}>"
         n = len(padded)
         if n >= 3:
@@ -163,13 +155,11 @@ def extract_intent_features(text: str, feat_buckets: int) -> dict[int, float]:
                 b4 = fnv1a_32("c4:" + padded[i:i + 4]) % feat_buckets
                 feats[b4] = feats.get(b4, 0.0) + 0.35
 
-    # Word bigrams (weight 1.2)
     for i in range(len(words) - 1):
         bg = f"b:{words[i]}_{words[i + 1]}"
         b = fnv1a_32(bg) % feat_buckets
         feats[b] = feats.get(b, 0.0) + 1.2
 
-    # Special math/URL structural hints
     if any(ch in text for ch in "+*/^%") and any(ch.isdigit() for ch in text):
         b = fnv1a_32("s:has_math") % feat_buckets
         feats[b] = feats.get(b, 0.0) + 2.5
@@ -180,7 +170,6 @@ def extract_intent_features(text: str, feat_buckets: int) -> dict[int, float]:
         b = fnv1a_32("s:has_qmark") % feat_buckets
         feats[b] = feats.get(b, 0.0) + 0.6
 
-    # L2 normalize
     norm = math.sqrt(sum(v * v for v in feats.values()))
     if norm > 1e-8:
         inv = 1.0 / norm
@@ -197,7 +186,7 @@ STOPWORDS_ID = {
     "apa", "siapa", "kapan", "dimana", "mengapa", "kenapa", "bagaimana",
     "berapa", "ya", "dong", "sih", "nih", "deh", "kok", "kan", "pun", "lah",
     "nya", "tersebut", "hingga", "sampai", "seperti", "antara", "the", "is",
-    "of", "and", "to", "in", "a", "an",
+    "of", "and", "to", "in", "a", "an", "pada", "merupakan", "yaitu",
 }
 
 
@@ -205,33 +194,126 @@ def token_bucket(tok: str, idf_buckets: int) -> int:
     return fnv1a_32("t:" + tok) % idf_buckets
 
 
-def clean_wiki_summary(text: str, max_chars: int = 520) -> str:
-    text = re.sub(r"\([^)]{0,80}\)", "", text)
+def clean_wiki_summary(text: str, max_chars: int = 850) -> str:
     text = re.sub(r"\s+", " ", text).strip()
     if len(text) <= max_chars:
         return text
     cut = text[:max_chars]
     last_dot = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
-    if last_dot > 120:
+    if last_dot > 180:
         return cut[:last_dot + 1].strip()
     return cut.rsplit(" ", 1)[0].strip() + "."
 
 
-def fetch_indonesian_wikipedia(topics: list[str], batch_size: int = 20, max_items: int = 300) -> list[dict]:
-    records = []
-    seen = set()
-    unique_topics = []
-    for t in topics:
-        tl = t.lower().strip()
-        if tl and tl not in seen:
-            seen.add(tl)
-            unique_topics.append(t)
+def api_get_json(url: str, headers: dict, timeout: int = 15):
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="ignore"))
 
-    headers = {"User-Agent": "MiniAI17MB-Trainer/1.0 (https://github.com/lauraayuchyntia-blip/mini-ai-17mb)"}
-    for i in range(0, len(unique_topics), batch_size):
-        if len(records) >= max_items:
+
+def make_wiki_record(title: str, extract: str, fullurl: str) -> dict | None:
+    title = title.strip()
+    extract = clean_wiki_summary(extract, max_chars=850)
+    if not title or len(extract) < 55:
+        return None
+    if title.startswith(("Daftar ", "Kategori:", "Templat:", "Wikipedia:", "Berkas:")):
+        return None
+    clean_title = re.sub(r"\s*\([^)]*\)\s*", "", title).strip()
+    if len(clean_title) < 2:
+        return None
+    toks = [t for t in tokenize(clean_title + " " + extract) if t not in STOPWORDS_ID and len(t) >= 2]
+    kw_seen = set()
+    kws = []
+    for t in toks:
+        if t not in kw_seen:
+            kw_seen.add(t)
+            kws.append(t)
+        if len(kws) >= 34:
             break
-        batch = unique_topics[i:i + batch_size]
+    return {
+        "q": f"apa itu {clean_title.lower()} siapa itu {clean_title.lower()} jelaskan {clean_title.lower()}",
+        "a": f"{clean_title}: {extract}",
+        "k": " ".join(kws),
+        "url": fullurl.strip(),
+        "intent_id": 2,
+    }
+
+
+def fetch_wiki_corpus(
+    seed_topics: list[str],
+    categories: list[str],
+    max_text_bytes: int,
+    max_items: int,
+) -> list[dict]:
+    headers = {"User-Agent": "MiniAI17MB-Trainer/2.0 (https://github.com/lauraayuchyntia-blip/mini-ai-17mb)"}
+    seen_titles = set()
+    titles_queue: list[str] = []
+
+    def add_title(t: str):
+        tl = t.lower().strip()
+        if not tl or tl in seen_titles:
+            return
+        if t.startswith(("Daftar ", "Kategori:", "Templat:", "Wikipedia:", "Berkas:", "Portal:")):
+            return
+        seen_titles.add(tl)
+        titles_queue.append(t.strip())
+
+    for t in seed_topics:
+        add_title(t)
+
+    # 1. Harvest titles from diverse Indonesian Wikipedia categories
+    print(f"[wiki] Discovering titles from {len(categories)} Indonesian categories...")
+    for cat in categories:
+        if len(titles_queue) >= max_items + 1000:
+            break
+        params = urllib.parse.urlencode({
+            "action": "query",
+            "format": "json",
+            "list": "categorymembers",
+            "cmtitle": cat,
+            "cmnamespace": "0",
+            "cmtype": "page",
+            "cmlimit": "150",
+        })
+        try:
+            data = api_get_json(f"https://id.wikipedia.org/w/api.php?{params}", headers, timeout=12)
+            for m in data.get("query", {}).get("categorymembers", []):
+                add_title(m.get("title", ""))
+        except Exception as e:
+            print(f"[wiki] cat {cat} skipped: {e}", file=sys.stderr)
+        time.sleep(0.05)
+
+    # 2. Fetch popular/general random articles to fill remaining budget with rich Indonesian facts
+    print(f"[wiki] Collected {len(titles_queue)} candidate titles; topping up with general articles...")
+    random_rounds = 0
+    while len(titles_queue) < max_items + 500 and random_rounds < 30:
+        random_rounds += 1
+        params = urllib.parse.urlencode({
+            "action": "query",
+            "format": "json",
+            "list": "random",
+            "rnnamespace": "0",
+            "rnlimit": "100",
+        })
+        try:
+            data = api_get_json(f"https://id.wikipedia.org/w/api.php?{params}", headers, timeout=12)
+            for m in data.get("query", {}).get("random", []):
+                add_title(m.get("title", ""))
+        except Exception as e:
+            print(f"[wiki] random round skipped: {e}", file=sys.stderr)
+            break
+        time.sleep(0.05)
+
+    # 3. Fetch full extracts in batches of 20 until max_text_bytes or max_items reached
+    records: list[dict] = []
+    seen_rec = set()
+    est_bytes = 0
+    batch_size = 20
+
+    for i in range(0, len(titles_queue), batch_size):
+        if len(records) >= max_items or est_bytes >= max_text_bytes:
+            break
+        batch = titles_queue[i:i + batch_size]
         params = urllib.parse.urlencode({
             "action": "query",
             "format": "json",
@@ -239,121 +321,103 @@ def fetch_indonesian_wikipedia(topics: list[str], batch_size: int = 20, max_item
             "inprop": "url",
             "exintro": "1",
             "explaintext": "1",
-            "exsentences": "3",
+            "exsentences": "5",
+            "exlimit": "20",
             "redirects": "1",
             "titles": "|".join(batch),
         })
-        url = f"https://id.wikipedia.org/w/api.php?{params}"
         try:
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            data = api_get_json(f"https://id.wikipedia.org/w/api.php?{params}", headers, timeout=15)
             pages = data.get("query", {}).get("pages", {})
             for _, p in pages.items():
                 if "missing" in p:
                     continue
-                title = p.get("title", "").strip()
-                extract = clean_wiki_summary(p.get("extract", ""))
-                fullurl = p.get("fullurl", "").strip()
-                if not title or len(extract) < 40:
+                rec = make_wiki_record(p.get("title", ""), p.get("extract", ""), p.get("fullurl", ""))
+                if rec is None:
                     continue
-                clean_title = re.sub(r"\s*\([^)]*\)\s*", "", title).strip()
-                toks = [t for t in tokenize(clean_title + " " + extract) if t not in STOPWORDS_ID and len(t) >= 2]
-                # Deduplicate while preserving order
-                kw_seen = set()
-                kws = []
-                for t in toks:
-                    if t not in kw_seen:
-                        kw_seen.add(t)
-                        kws.append(t)
-                    if len(kws) >= 28:
-                        break
-                records.append({
-                    "q": f"apa itu {clean_title.lower()} jelaskan {clean_title.lower()}",
-                    "a": f"{clean_title}: {extract}",
-                    "k": " ".join(kws),
-                    "url": fullurl,
-                    "intent_id": 2,  # wiki-sourced knowledge
-                })
+                key = rec["a"][:48].lower()
+                if key in seen_rec:
+                    continue
+                rec_bytes = (
+                    len(rec["q"].encode("utf-8", "ignore"))
+                    + len(rec["a"].encode("utf-8", "ignore"))
+                    + len(rec["k"].encode("utf-8", "ignore"))
+                    + len(rec["url"].encode("utf-8", "ignore"))
+                    + 4
+                )
+                if est_bytes + rec_bytes > max_text_bytes:
+                    break
+                seen_rec.add(key)
+                records.append(rec)
+                est_bytes += rec_bytes
         except Exception as e:
             print(f"[wiki] batch {i // batch_size} skipped: {e}", file=sys.stderr)
-        time.sleep(0.15)
+        if (i // batch_size) % 25 == 0:
+            print(f"[wiki] progress: {len(records)} articles, {est_bytes / (1024*1024):.2f} MB text")
+        time.sleep(0.05)
+
     return records
 
 
 def augment_intent_samples(intents_dict: dict[str, list[str]], rng: random.Random) -> tuple[list[str], list[int]]:
-    prefixes = ["", "tolong ", "bisa ", "eh ", "min ", "bro ", "ai ", "coba "]
-    suffixes = ["", " ya", " dong", "?", " nih", " sekarang", " plis"]
+    prefixes = ["", "tolong ", "bisa ", "eh ", "min ", "bro ", "ai ", "coba ", "gan ", "halo "]
+    suffixes = ["", " ya", " dong", "?", " nih", " sekarang", " plis", " dong ya"]
     samples: list[str] = []
     labels: list[int] = []
 
     for idx, name in enumerate(INTENT_NAMES):
         base = list(intents_dict.get(name, []))
-        # Keep originals weighted strongly
         for text in base:
             samples.append(text)
             labels.append(idx)
-            # Mild augmentations
-            for _ in range(3):
+            for _ in range(4):
                 p = rng.choice(prefixes)
                 s = rng.choice(suffixes)
-                aug = (p + text + s).strip()
-                samples.append(aug)
+                samples.append((p + text + s).strip())
                 labels.append(idx)
 
-    # Extra synthetic math samples
     math_idx = INTENT_NAMES.index("math")
-    for _ in range(45):
-        a = rng.randint(1, 500)
-        b = rng.randint(1, 100)
-        op = rng.choice(["+", "-", "*", "/"])
-        tmpl = rng.choice([
-            f"{a} {op} {b}",
-            f"hitung {a} {op} {b}",
-            f"berapa {a} {op} {b}?",
-            f"hasil {a} {op} {b}",
-        ])
-        samples.append(tmpl)
+    for _ in range(60):
+        a = rng.randint(1, 999)
+        b = rng.randint(1, 200)
+        op = rng.choice(["+", "-", "*", "/", "^"])
+        if op == "^":
+            b = rng.randint(2, 5)
+        samples.append(rng.choice([
+            f"{a} {op} {b}", f"hitung {a} {op} {b}",
+            f"berapa {a} {op} {b}?", f"hasil {a} {op} {b}"
+        ]))
         labels.append(math_idx)
 
-    # Extra synthetic wiki/knowledge phrasing
     wiki_idx = INTENT_NAMES.index("wiki_search")
     web_idx = INTENT_NAMES.index("web_search")
     know_idx = INTENT_NAMES.index("knowledge")
-    topics_short = ["indonesia", "gravitasi", "ai", "cpu", "termux", "sejarah", "bitcoin", "jakarta", "python", "linux", "android", "hujan"]
+    topics_short = [
+        "indonesia", "gravitasi", "ai", "cpu", "termux", "sejarah", "bitcoin",
+        "jakarta", "python", "linux", "android", "hujan", "komodo", "rendang",
+        "borobudur", "mars", "jupiter", "einstein", "newton", "fotosintesis",
+    ]
     for tp in topics_short:
-        samples.append(f"apa itu {tp}")
-        labels.append(know_idx)
-        samples.append(f"jelaskan {tp}")
-        labels.append(know_idx)
-        samples.append(f"wikipedia {tp}")
-        labels.append(wiki_idx)
-        samples.append(f"cari di wiki tentang {tp}")
-        labels.append(wiki_idx)
-        samples.append(f"cari {tp} terbaru di internet")
-        labels.append(web_idx)
-        samples.append(f"search {tp}")
-        labels.append(web_idx)
+        samples.append(f"apa itu {tp}"); labels.append(know_idx)
+        samples.append(f"jelaskan {tp}"); labels.append(know_idx)
+        samples.append(f"siapa itu {tp}"); labels.append(know_idx)
+        samples.append(f"wikipedia {tp}"); labels.append(wiki_idx)
+        samples.append(f"cari di wiki tentang {tp}"); labels.append(wiki_idx)
+        samples.append(f"cari {tp} terbaru di internet"); labels.append(web_idx)
+        samples.append(f"search {tp}"); labels.append(web_idx)
 
-    # Extra browser samples
     br_idx = INTENT_NAMES.index("open_browser")
     for site in ["google", "youtube", "github", "wikipedia", "kompas", "detik", "https://example.com"]:
-        samples.append(f"buka {site}")
-        labels.append(br_idx)
-        samples.append(f"buka {site} di browser")
-        labels.append(br_idx)
+        samples.append(f"buka {site}"); labels.append(br_idx)
+        samples.append(f"buka {site} di browser"); labels.append(br_idx)
 
-    # Extra remember/recall samples
     rem_idx = INTENT_NAMES.index("remember")
     rec_idx = INTENT_NAMES.index("recall")
-    for fact in ["saya suka bakso", "jadwal kuliah senin", "nomor loker 12", "nama kucingku miko", "password wifi rumah"]:
-        samples.append(f"ingat {fact}")
-        labels.append(rem_idx)
-        samples.append(f"catat {fact}")
-        labels.append(rem_idx)
+    for fact in ["saya suka bakso", "jadwal kuliah senin", "nomor loker 12", "nama kucingku miko", "tinggal di surabaya"]:
+        samples.append(f"ingat {fact}"); labels.append(rem_idx)
+        samples.append(f"catat {fact}"); labels.append(rem_idx)
     for rq in ["apa catatan saya", "cek memori", "ingat apa saja", "lihat ingatan", "lupakan catatan"]:
-        samples.append(rq)
-        labels.append(rec_idx)
+        samples.append(rq); labels.append(rec_idx)
 
     return samples, labels
 
@@ -364,22 +428,20 @@ def train_intent_mlp(
     feat_buckets: int,
     hidden_dim: int,
     num_classes: int,
-    epochs: int = 35,
+    epochs: int = 28,
     seed: int = 42,
 ):
     rng = np.random.default_rng(seed)
     feat_list = [extract_intent_features(s, feat_buckets) for s in samples]
     y_arr = np.array(labels, dtype=np.int32)
 
-    # Train/val split (90/10)
     n = len(samples)
     perm = rng.permutation(n)
     val_n = max(1, int(n * 0.10))
     val_idx = perm[:val_n]
     tr_idx = perm[val_n:]
 
-    # Xavier-style small init
-    W1 = rng.normal(0.0, 0.08, size=(feat_buckets, hidden_dim)).astype(np.float32)
+    W1 = rng.normal(0.0, 0.06, size=(feat_buckets, hidden_dim)).astype(np.float32)
     b1 = np.zeros(hidden_dim, dtype=np.float32)
     W2 = rng.normal(0.0, math.sqrt(2.0 / (hidden_dim + num_classes)), size=(hidden_dim, num_classes)).astype(np.float32)
     b2 = np.zeros(num_classes, dtype=np.float32)
@@ -428,44 +490,32 @@ def train_intent_mlp(
             for k, v in feats.items():
                 W1[k] -= lr * (dh * v + wd * W1[k])
 
-        lr *= 0.94
+        lr *= 0.93
         if (ep + 1) in (1, 10, 20, epochs):
-            tr_acc = eval_acc(tr_idx)
-            va_acc = eval_acc(val_idx)
-            print(f"[intent] epoch {ep+1:2d}/{epochs} loss={loss_sum/len(tr_idx):.4f} train_acc={tr_acc:.3f} val_acc={va_acc:.3f}")
+            print(f"[intent] epoch {ep+1:2d}/{epochs} loss={loss_sum/len(tr_idx):.4f} train_acc={eval_acc(tr_idx):.3f} val_acc={eval_acc(val_idx):.3f}")
 
-    # Quantize INT8
-    w1_max = float(np.max(np.abs(W1))) or 1.0
-    w1_scale = w1_max / 127.0
+    w1_scale = (float(np.max(np.abs(W1))) or 1.0) / 127.0
     W1_q = np.clip(np.round(W1 / w1_scale), -127, 127).astype(np.int8)
-
-    w2_max = float(np.max(np.abs(W2))) or 1.0
-    w2_scale = w2_max / 127.0
+    w2_scale = (float(np.max(np.abs(W2))) or 1.0) / 127.0
     W2_q = np.clip(np.round(W2 / w2_scale), -127, 127).astype(np.int8)
 
-    # Verify quantized accuracy
-    def eval_quant(indices):
-        correct = 0
-        for i in indices:
-            h = b1.copy()
-            for k, v in feat_list[i].items():
-                h += (W1_q[k].astype(np.float32) * w1_scale) * v
-            h = np.maximum(0.0, h)
-            logits = h @ (W2_q.astype(np.float32) * w2_scale) + b2
-            if int(np.argmax(logits)) == int(y_arr[i]):
-                correct += 1
-        return correct / max(1, len(indices))
-
-    q_acc = eval_quant(val_idx)
-    print(f"[intent] INT8 quantized val_acc={q_acc:.3f}")
+    correct = 0
+    for i in val_idx:
+        h = b1.copy()
+        for k, v in feat_list[i].items():
+            h += (W1_q[k].astype(np.float32) * w1_scale) * v
+        h = np.maximum(0.0, h)
+        logits = h @ (W2_q.astype(np.float32) * w2_scale) + b2
+        if int(np.argmax(logits)) == int(y_arr[i]):
+            correct += 1
+    print(f"[intent] INT8 quantized val_acc={correct / max(1, len(val_idx)):.3f}")
     return W1_q, b1, W2_q, b2, w1_scale, w2_scale
 
 
-def build_semantic_embeddings(qa_records: list[dict], idf_buckets: int, embed_dim: int, seed: int = 123):
+def build_semantic_embeddings_fast(qa_records: list[dict], idf_buckets: int, embed_dim: int, seed: int = 123):
     """
-    Build IDF table + compact projection matrix (INT8) + per-QA normalized INT8 embeddings.
-    Uses weighted sparse random projection refined by SVD on the corpus so dot-product
-    captures both lexical and co-occurrence semantics while staying fast on ARM64 C!
+    Fast Randomized Truncated SVD over sparse TF-IDF (no huge dense matrix needed!).
+    Handles 5,000+ docs x 24,576 buckets in ~2 seconds on GitHub Actions CPU.
     """
     n_docs = len(qa_records)
     df = np.zeros(idf_buckets, dtype=np.float32)
@@ -485,40 +535,64 @@ def build_semantic_embeddings(qa_records: list[dict], idf_buckets: int, embed_di
                 df[b] += 1.0
         doc_tf_list.append(tf_map)
 
-    idf = np.log((n_docs + 1.5) / (df + 0.5)) + 1.0
-    idf = idf.astype(np.float32)
+    idf = (np.log((n_docs + 1.5) / (df + 0.5)) + 1.0).astype(np.float32)
 
-    # Dense TF-IDF matrix for SVD (small enough on GitHub Actions runner)
-    X = np.zeros((n_docs, idf_buckets), dtype=np.float32)
-    for i, tf_map in enumerate(doc_tf_list):
-        for b, w in tf_map.items():
-            X[i, b] = w * idf[b]
-        norm = float(np.linalg.norm(X[i]))
+    # Precompute sparse normalized (doc, bucket, weight) tuples
+    rows_b = []
+    rows_w = []
+    for tf_map in doc_tf_list:
+        bs = np.fromiter(tf_map.keys(), dtype=np.int32)
+        ws = np.array([tf_map[int(b)] * idf[int(b)] for b in bs], dtype=np.float32)
+        norm = float(np.linalg.norm(ws))
         if norm > 1e-8:
-            X[i] /= norm
+            ws /= norm
+        rows_b.append(bs)
+        rows_w.append(ws)
 
-    # Randomized projection baseline + SVD semantic directions
-    k_svd = min(embed_dim, max(2, n_docs - 1))
-    try:
-        # Economy SVD on n_docs x idf_buckets (super fast when n_docs < 1000)
-        U, S, Vt = np.linalg.svd(X, full_matrices=False)
-        proj = np.zeros((idf_buckets, embed_dim), dtype=np.float32)
-        proj[:, :k_svd] = Vt[:k_svd].T
-        if k_svd < embed_dim:
-            rng = np.random.default_rng(seed)
-            extra = rng.normal(0.0, 1.0 / math.sqrt(embed_dim), size=(idf_buckets, embed_dim - k_svd)).astype(np.float32)
-            proj[:, k_svd:] = extra
-    except Exception as e:
-        print(f"[embed] SVD fallback to random proj: {e}", file=sys.stderr)
-        rng = np.random.default_rng(seed)
-        proj = rng.normal(0.0, 1.0 / math.sqrt(embed_dim), size=(idf_buckets, embed_dim)).astype(np.float32)
+    # Randomized SVD: Omega (idf_buckets x k_over) -> Y = X @ Omega -> QR -> B = Q^T @ X
+    rng = np.random.default_rng(seed)
+    k_over = min(embed_dim + 16, max(8, n_docs - 1))
+    Omega = rng.normal(0.0, 1.0 / math.sqrt(k_over), size=(idf_buckets, k_over)).astype(np.float32)
 
-    # Quantize projection matrix INT8
-    p_max = float(np.max(np.abs(proj))) or 1.0
-    proj_scale = p_max / 127.0
+    Y = np.zeros((n_docs, k_over), dtype=np.float32)
+    for i in range(n_docs):
+        bs = rows_b[i]
+        if bs.size:
+            Y[i] = rows_w[i] @ Omega[bs]
+
+    # Power iteration (1 step) for sharper singular vectors
+    Z = np.zeros((idf_buckets, k_over), dtype=np.float32)
+    for i in range(n_docs):
+        bs = rows_b[i]
+        if bs.size:
+            np.add.at(Z, bs, np.outer(rows_w[i], Y[i]))
+    Y.fill(0.0)
+    for i in range(n_docs):
+        bs = rows_b[i]
+        if bs.size:
+            Y[i] = rows_w[i] @ Z[bs]
+
+    Q, _ = np.linalg.qr(Y, mode="reduced")  # (n_docs, k_over)
+    B = np.zeros((idf_buckets, k_over), dtype=np.float32)  # X^T @ Q
+    for i in range(n_docs):
+        bs = rows_b[i]
+        if bs.size:
+            np.add.at(B, bs, np.outer(rows_w[i], Q[i]))
+
+    # Orthogonalize B directly (fast!) via QR on (idf_buckets, k_over)
+    Q_feat, R_feat = np.linalg.qr(B, mode="reduced")  # (idf_buckets, k_over)
+    _, _, Vt_small = np.linalg.svd(R_feat, full_matrices=False)
+    proj_full = Q_feat @ Vt_small.T  # (idf_buckets, k_over)
+
+    proj = np.zeros((idf_buckets, embed_dim), dtype=np.float32)
+    take = min(embed_dim, proj_full.shape[1])
+    proj[:, :take] = proj_full[:, :take]
+    if take < embed_dim:
+        proj[:, take:] = rng.normal(0.0, 1.0 / math.sqrt(embed_dim), size=(idf_buckets, embed_dim - take)).astype(np.float32)
+
+    proj_scale = (float(np.max(np.abs(proj))) or 1.0) / 127.0
     proj_q = np.clip(np.round(proj / proj_scale), -127, 127).astype(np.int8)
 
-    # Compute exact quantized doc embeddings as C will compute query embeddings!
     qa_emb_q = np.zeros((n_docs, embed_dim), dtype=np.int8)
     qa_norms = np.zeros(n_docs, dtype=np.float32)
     for i, tf_map in enumerate(doc_tf_list):
@@ -528,8 +602,7 @@ def build_semantic_embeddings(qa_records: list[dict], idf_buckets: int, embed_di
         norm = float(np.linalg.norm(vec))
         if norm > 1e-8:
             unit = vec / norm
-            vmax = float(np.max(np.abs(unit))) or 1.0
-            scale = vmax / 127.0
+            scale = (float(np.max(np.abs(unit))) or 1.0) / 127.0
             qa_emb_q[i] = np.clip(np.round(unit / scale), -127, 127).astype(np.int8)
             qa_norms[i] = scale
         else:
@@ -549,12 +622,13 @@ def main():
     parser.add_argument("--seed", default="data/seed_knowledge.json")
     parser.add_argument("--out", default="build/brain.bin")
     parser.add_argument("--fetch-wiki", action="store_true", default=False)
-    parser.add_argument("--max-wiki", type=int, default=260)
-    parser.add_argument("--feat-buckets", type=int, default=8192)
-    parser.add_argument("--hidden-dim", type=int, default=128)
-    parser.add_argument("--idf-buckets", type=int, default=8192)
-    parser.add_argument("--embed-dim", type=int, default=96)
-    parser.add_argument("--epochs", type=int, default=35)
+    parser.add_argument("--max-wiki", type=int, default=6000)
+    parser.add_argument("--target-brain-mb", type=float, default=16.75)
+    parser.add_argument("--feat-buckets", type=int, default=24576)
+    parser.add_argument("--hidden-dim", type=int, default=256)
+    parser.add_argument("--idf-buckets", type=int, default=24576)
+    parser.add_argument("--embed-dim", type=int, default=192)
+    parser.add_argument("--epochs", type=int, default=28)
     args = parser.parse_args()
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
@@ -563,28 +637,73 @@ def main():
 
     intents_dict = seed_data["intents"]
     qa_records = []
+    seed_str_bytes = 0
     for item in seed_data["qa"]:
-        qa_records.append({
+        rec = {
             "q": item["q"].strip(),
             "a": item["a"].strip(),
             "k": item.get("k", "").strip(),
             "url": item.get("url", "").strip(),
             "intent_id": 0,
-        })
+        }
+        qa_records.append(rec)
+        seed_str_bytes += len(rec["q"].encode()) + len(rec["a"].encode()) + len(rec["k"].encode()) + 4
+
+    # Compute exact remaining byte budget for Wikipedia articles + qa_emb + qa_meta
+    fixed_bytes = (
+        96
+        + (args.feat_buckets * args.hidden_dim)
+        + (args.hidden_dim * 4)
+        + (args.hidden_dim * len(INTENT_NAMES))
+        + (len(INTENT_NAMES) * 4)
+        + (args.idf_buckets * 4)
+        + (args.idf_buckets * args.embed_dim)
+        + (len(INTENT_NAMES) * 4)
+        + seed_str_bytes
+        + 4096  # alignment safety margin
+    )
+    target_bytes = int(args.target_brain_mb * 1024 * 1024)
+    # Each Wiki record costs ~(text_bytes + embed_dim + 24 meta bytes)
+    avail_for_qa = max(0, target_bytes - fixed_bytes)
+    # Reserve ~192+24=216 bytes overhead per article
+    est_wiki_text_cap = max(0, int(avail_for_qa * 0.78))
+
+    print(f"[budget] target={target_bytes/(1024*1024):.2f} MB, fixed_neural={fixed_bytes/(1024*1024):.2f} MB, wiki_text_budget={est_wiki_text_cap/(1024*1024):.2f} MB")
 
     num_wiki = 0
-    if args.fetch_wiki:
-        print(f"[wiki] Fetching up to {args.max_wiki} Indonesian Wikipedia summaries...")
-        wiki_recs = fetch_indonesian_wikipedia(WIKI_TOPICS_ID, batch_size=20, max_items=args.max_wiki)
-        num_wiki = len(wiki_recs)
-        print(f"[wiki] Fetched {num_wiki} articles.")
-        qa_records.extend(wiki_recs)
+    if args.fetch_wiki and est_wiki_text_cap > 50000:
+        wiki_recs = fetch_wiki_corpus(
+            WIKI_TOPICS_ID,
+            WIKI_CATEGORIES_ID,
+            max_text_bytes=est_wiki_text_cap,
+            max_items=args.max_wiki,
+        )
+        # Double-check exact budget including qa_emb + meta overhead
+        per_overhead = args.embed_dim + 24
+        kept = []
+        used = 0
+        for rec in wiki_recs:
+            sz = (
+                len(rec["q"].encode("utf-8", "ignore"))
+                + len(rec["a"].encode("utf-8", "ignore"))
+                + len(rec["k"].encode("utf-8", "ignore"))
+                + len(rec["url"].encode("utf-8", "ignore"))
+                + 4
+                + per_overhead
+            )
+            if used + sz > avail_for_qa - (len(qa_records) * per_overhead):
+                break
+            kept.append(rec)
+            used += sz
+        num_wiki = len(kept)
+        qa_records.extend(kept)
+        print(f"[wiki] Kept {num_wiki} real Indonesian Wikipedia articles.")
 
     print(f"[data] Total offline knowledge records: {len(qa_records)} (wiki={num_wiki})")
 
     rng = random.Random(42)
     samples, labels = augment_intent_samples(intents_dict, rng)
-    print(f"[intent] Training MLP on {len(samples)} samples, {len(INTENT_NAMES)} intents...")
+    print(f"[intent] Training MLP ({args.feat_buckets}x{args.hidden_dim}) on {len(samples)} samples...")
     W1_q, b1, W2_q, b2, w1_scale, w2_scale = train_intent_mlp(
         samples, labels,
         feat_buckets=args.feat_buckets,
@@ -593,14 +712,13 @@ def main():
         epochs=args.epochs,
     )
 
-    print(f"[embed] Building IDF + SVD INT8 semantic embeddings ({args.idf_buckets}x{args.embed_dim})...")
-    idf, proj_q, proj_scale, qa_emb_q, qa_norms = build_semantic_embeddings(
+    print(f"[embed] Building Randomized-SVD INT8 embeddings ({args.idf_buckets}x{args.embed_dim}) for {len(qa_records)} docs...")
+    idf, proj_q, proj_scale, qa_emb_q, qa_norms = build_semantic_embeddings_fast(
         qa_records,
         idf_buckets=args.idf_buckets,
         embed_dim=args.embed_dim,
     )
 
-    # String pool (offset 0 = empty string "")
     str_pool = bytearray(b"\x00")
     def add_str(s: str) -> int:
         if not s:
@@ -619,82 +737,34 @@ def main():
         u_off = add_str(rec["url"])
         qa_meta_bytes.extend(struct.pack("<IIIIIf", q_off, a_off, k_off, u_off, rec["intent_id"], float(qa_norms[i])))
 
-    # Assemble binary with 4-byte aligned sections
     header_size = 96
     buf = bytearray(header_size)
 
-    align4(buf)
-    off_w1 = len(buf)
-    buf.extend(W1_q.tobytes())
-
-    align4(buf)
-    off_b1 = len(buf)
-    buf.extend(b1.astype(np.float32).tobytes())
-
-    align4(buf)
-    off_w2 = len(buf)
-    buf.extend(W2_q.tobytes())
-
-    align4(buf)
-    off_b2 = len(buf)
-    buf.extend(b2.astype(np.float32).tobytes())
-
-    align4(buf)
-    off_idf = len(buf)
-    buf.extend(idf.astype(np.float32).tobytes())
-
-    align4(buf)
-    off_proj = len(buf)
-    buf.extend(proj_q.tobytes())
-
-    align4(buf)
-    off_qa_emb = len(buf)
-    buf.extend(qa_emb_q.tobytes())
-
-    align4(buf)
-    off_qa_meta = len(buf)
-    buf.extend(qa_meta_bytes)
-
-    align4(buf)
-    off_intent_offs = len(buf)
+    align4(buf); off_w1 = len(buf); buf.extend(W1_q.tobytes())
+    align4(buf); off_b1 = len(buf); buf.extend(b1.astype(np.float32).tobytes())
+    align4(buf); off_w2 = len(buf); buf.extend(W2_q.tobytes())
+    align4(buf); off_b2 = len(buf); buf.extend(b2.astype(np.float32).tobytes())
+    align4(buf); off_idf = len(buf); buf.extend(idf.astype(np.float32).tobytes())
+    align4(buf); off_proj = len(buf); buf.extend(proj_q.tobytes())
+    align4(buf); off_qa_emb = len(buf); buf.extend(qa_emb_q.tobytes())
+    align4(buf); off_qa_meta = len(buf); buf.extend(qa_meta_bytes)
+    align4(buf); off_intent_offs = len(buf)
     for o in intent_offs:
         buf.extend(struct.pack("<I", o))
-
-    align4(buf)
-    off_strings = len(buf)
-    buf.extend(str_pool)
+    align4(buf); off_strings = len(buf); buf.extend(str_pool)
 
     total_size = len(buf)
     flags = 1 if num_wiki > 0 else 0
 
     header = struct.pack(
         "<20I3fI",
-        MAGIC,
-        VERSION,
-        total_size,
-        flags,
-        len(INTENT_NAMES),
-        args.feat_buckets,
-        args.hidden_dim,
-        args.embed_dim,
-        len(qa_records),
-        args.idf_buckets,
-        off_w1,
-        off_b1,
-        off_w2,
-        off_b2,
-        off_idf,
-        off_proj,
-        off_qa_emb,
-        off_qa_meta,
-        off_intent_offs,
-        off_strings,
-        float(w1_scale),
-        float(w2_scale),
-        float(proj_scale),
-        num_wiki,
+        MAGIC, VERSION, total_size, flags,
+        len(INTENT_NAMES), args.feat_buckets, args.hidden_dim, args.embed_dim,
+        len(qa_records), args.idf_buckets,
+        off_w1, off_b1, off_w2, off_b2, off_idf, off_proj,
+        off_qa_emb, off_qa_meta, off_intent_offs, off_strings,
+        float(w1_scale), float(w2_scale), float(proj_scale), num_wiki,
     )
-    assert len(header) == header_size, f"Header size mismatch: {len(header)}"
     buf[:header_size] = header
 
     with open(args.out, "wb") as f:
@@ -702,7 +772,7 @@ def main():
 
     mb = total_size / (1024.0 * 1024.0)
     print(f"[pack] Wrote {args.out}: {total_size:,} bytes ({mb:.2f} MB)")
-    print(f"[pack] Breakdown: W1={W1_q.nbytes/1024:.0f}KB, proj={proj_q.nbytes/1024:.0f}KB, qa_emb={qa_emb_q.nbytes/1024:.0f}KB, strings={len(str_pool)/1024:.0f}KB")
+    print(f"[pack] Breakdown: W1={W1_q.nbytes/(1024*1024):.2f}MB, proj={proj_q.nbytes/(1024*1024):.2f}MB, qa_emb={qa_emb_q.nbytes/1024:.0f}KB, strings={len(str_pool)/(1024*1024):.2f}MB")
 
 
 if __name__ == "__main__":

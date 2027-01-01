@@ -25,19 +25,20 @@ jobs:
       - name: Install NumPy
         run: python -m pip install --no-cache-dir numpy
 
-      - name: Train brain.bin (INT8 Neural Intent + SVD Semantic + Wiki ID)
+      - name: Train brain.bin (Full ~16.8 MB INT8 Neural + SVD + Massive Wiki ID)
         run: |
           mkdir -p build
           python scripts/train_brain.py \
             --seed data/seed_knowledge.json \
             --out build/brain.bin \
             --fetch-wiki \
-            --max-wiki 260 \
-            --feat-buckets 8192 \
-            --hidden-dim 128 \
-            --idf-buckets 8192 \
-            --embed-dim 96 \
-            --epochs 35
+            --target-brain-mb 16.82 \
+            --max-wiki 7000 \
+            --feat-buckets 24576 \
+            --hidden-dim 256 \
+            --idf-buckets 24576 \
+            --embed-dim 192 \
+            --epochs 28
           ls -lh build/brain.bin
 
       - name: Compile & test Linux x86_64 CLI engine (verify RAM <= 54 MB)
@@ -170,15 +171,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.0.${{ github.run_number }}"
+          TAG="v2.0.${{ github.run_number }}"
           APK_MB=$(python -c "import os; print(f'{os.path.getsize(\"build/mini-ai-17mb.apk\")/(1024*1024):.2f}')")
           BRAIN_MB=$(python -c "import os; print(f'{os.path.getsize(\"build/brain.bin\")/(1024*1024):.2f}')")
           unzip -lv build/mini-ai-17mb.apk | grep brain.bin
           cat <<EOF > build/release_notes.md
-          Build otomatis GitHub Actions.
-          - **Ukuran APK:** ${APK_MB} MB (batas <= 17 MB)
-          - **Otak Offline (brain.bin):** ${BRAIN_MB} MB (INT8 Neural Intent MLP + SVD Semantic + Wikipedia ID, zero-copy mmap)
-          - **Streaming RAG:** Baca chunk HTTP 4 KB, buang HTML di C (buffer tetap), simpan Top-4 kalimat relevan.
+          Build otomatis GitHub Actions (Full 17 MB Edition, nol fake padding).
+          - **Ukuran APK:** ${APK_MB} MB (target ~17 MB, batas <= 17.00 MB)
+          - **Otak Offline (brain.bin):** ${BRAIN_MB} MB (INT8 Neural Intent 24576x256 + Randomized-SVD 24576x192 + ribuan artikel Wikipedia ID, Stored 0% mmap)
+          - **Streaming RAG:** Baca chunk HTTP 4 KB, buang HTML di C (buffer tetap 32 KB), simpan Top-4 kalimat relevan.
           - **RAM Budget:** <= 54 MB (engine C murni, nol AndroidX, nol WebView tertanam).
           - **Arsitektur:** ARM64 (arm64-v8a), Android 5.0+.
           EOF

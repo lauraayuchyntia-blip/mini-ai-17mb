@@ -1,0 +1,460 @@
+package id.miniai.app;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.res.AssetFileDescriptor;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Debug;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class MainActivity extends Activity {
+    private static final double LIMIT_DISK_MB = 17.0;
+    private static final double LIMIT_RAM_MB = 54.0;
+
+    private LinearLayout chatContainer;
+    private ScrollView chatScroll;
+    private EditText inputBox;
+    private TextView statsBadge;
+    private TextView webToggleBtn;
+
+    private boolean webEnabled = true;
+    private boolean brainReady = false;
+    private double apkSizeMb = 0.0;
+
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Runnable statsTicker = new Runnable() {
+        @Override
+        public void run() {
+            updateStatsBadge();
+            uiHandler.postDelayed(this, 2500);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        buildUi();
+        initBrain();
+        uiHandler.post(statsTicker);
+    }
+
+    private int dp(int v) {
+        return (int) TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    private GradientDrawable rounded(int fill, int stroke, int radiusDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fill);
+        gd.setCornerRadius(dp(radiusDp));
+        if (stroke != 0) gd.setStroke(dp(1), stroke);
+        return gd;
+    }
+
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#0D1117"));
+
+        // --- Header ---
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(Color.parseColor("#161B22"));
+        header.setPadding(dp(14), dp(12), dp(14), dp(10));
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        titleCol.setLayoutParams(tlp);
+
+        TextView title = new TextView(this);
+        title.setText("MiniAI 17MB");
+        title.setTextColor(Color.parseColor("#F0F6FC"));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        titleCol.addView(title);
+
+        statsBadge = new TextView(this);
+        statsBadge.setText("Memuat otak C native...");
+        statsBadge.setTextColor(Color.parseColor("#38BDF8"));
+        statsBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        titleCol.addView(statsBadge);
+        header.addView(titleCol);
+
+        webToggleBtn = new TextView(this);
+        webToggleBtn.setText("Web: ON");
+        webToggleBtn.setTextColor(Color.parseColor("#0D1117"));
+        webToggleBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        webToggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        webToggleBtn.setPadding(dp(12), dp(7), dp(12), dp(7));
+        webToggleBtn.setBackground(rounded(Color.parseColor("#22C55E"), 0, 14));
+        webToggleBtn.setOnClickListener(v -> {
+            webEnabled = !webEnabled;
+            webToggleBtn.setText(webEnabled ? "Web: ON" : "Web: OFF");
+            webToggleBtn.setBackground(rounded(
+                    Color.parseColor(webEnabled ? "#22C55E" : "#6E7681"), 0, 14));
+            Toast.makeText(this, webEnabled ? "Streaming RAG aktif" : "Mode offline murni", Toast.LENGTH_SHORT).show();
+        });
+        header.addView(webToggleBtn);
+        root.addView(header);
+
+        // --- Quick action chips ---
+        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipScroll.setBackgroundColor(Color.parseColor("#161B22"));
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setPadding(dp(10), dp(4), dp(10), dp(10));
+
+        addChip(chips, "Cari Web", () -> prefillOrSend("cari ", false));
+        addChip(chips, "Wiki ID", () -> prefillOrSend("wiki ", false));
+        addChip(chips, "Browser", () -> prefillOrSend("buka google", true));
+        addChip(chips, "Memori", () -> prefillOrSend("apa yang kamu ingat", true));
+        addChip(chips, "Bantuan", () -> prefillOrSend("bantuan", true));
+        addChip(chips, "Clear", () -> chatContainer.removeAllViews());
+        chipScroll.addView(chips);
+        root.addView(chipScroll);
+
+        // Divider
+        View div = new View(this);
+        div.setBackgroundColor(Color.parseColor("#30363D"));
+        root.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+
+        // --- Chat list ---
+        chatScroll = new ScrollView(this);
+        chatScroll.setFillViewport(true);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        chatScroll.setLayoutParams(slp);
+
+        chatContainer = new LinearLayout(this);
+        chatContainer.setOrientation(LinearLayout.VERTICAL);
+        chatContainer.setPadding(dp(12), dp(10), dp(12), dp(12));
+        chatScroll.addView(chatContainer);
+        root.addView(chatScroll);
+
+        // --- Bottom Input Bar ---
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(Color.parseColor("#161B22"));
+        bar.setPadding(dp(10), dp(8), dp(10), dp(10));
+
+        inputBox = new EditText(this);
+        inputBox.setHint("Tanya, hitung, atau cari web...");
+        inputBox.setHintTextColor(Color.parseColor("#8B949E"));
+        inputBox.setTextColor(Color.parseColor("#F0F6FC"));
+        inputBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        inputBox.setBackgroundResource(R.drawable.bg_input);
+        inputBox.setPadding(dp(14), dp(10), dp(14), dp(10));
+        inputBox.setMaxLines(4);
+        inputBox.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        inputBox.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEND ||
+                    (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                sendCurrentInput();
+                return true;
+            }
+            return false;
+        });
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ilp.rightMargin = dp(8);
+        bar.addView(inputBox, ilp);
+
+        TextView sendBtn = new TextView(this);
+        sendBtn.setText("➤");
+        sendBtn.setTextColor(Color.parseColor("#0D1117"));
+        sendBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        sendBtn.setGravity(Gravity.CENTER);
+        sendBtn.setBackgroundResource(R.drawable.bg_btn_send);
+        sendBtn.setOnClickListener(v -> sendCurrentInput());
+        bar.addView(sendBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        root.addView(bar);
+        setContentView(root);
+    }
+
+    private void addChip(LinearLayout parent, String label, Runnable onClick) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(Color.parseColor("#F0F6FC"));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tv.setBackgroundResource(R.drawable.bg_chip);
+        tv.setPadding(dp(12), dp(6), dp(12), dp(6));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(6);
+        tv.setOnClickListener(v -> onClick.run());
+        parent.addView(tv, lp);
+    }
+
+    private void prefillOrSend(String text, boolean autoSend) {
+        if (autoSend) {
+            handleUserMessage(text);
+        } else {
+            inputBox.setText(text);
+            inputBox.setSelection(text.length());
+            inputBox.requestFocus();
+        }
+    }
+
+    private void initBrain() {
+        try {
+            File apkFile = new File(getApplicationInfo().sourceDir);
+            apkSizeMb = apkFile.length() / (1024.0 * 1024.0);
+        } catch (Exception ignored) {}
+
+        String memPath = new File(getFilesDir(), "memory.txt").getAbsolutePath();
+        try {
+            // Zero-copy mmap directly from uncompressed brain.bin inside APK!
+            AssetFileDescriptor afd = getAssets().openFd("brain.bin");
+            int fd = afd.getParcelFileDescriptor().detachFd();
+            long offset = afd.getStartOffset();
+            long length = afd.getLength();
+            afd.close();
+
+            int rc = NativeBrain.initFromFd(fd, offset, length, memPath);
+            if (rc == 0) {
+                brainReady = true;
+                addAiBubble(
+                        "Halo! MiniAI-17MB aktif (engine C murni + mmap zero-copy).\n"
+                                + "• Bisa chat offline, hitung matematika, & simpan memori.\n"
+                                + "• Saat butuh internet, aku pakai Streaming RAG (baca chunk 4 KB, buang HTML, simpan Top-4 kalimat) biar RAM tetap ringan!\n"
+                                + "• Ketik \"buka youtube\" untuk membuka browser eksternal.",
+                        "Siap Offline + RAG", null);
+            } else {
+                addAiBubble("Gagal memuat brain.bin (rc=" + rc + ").", "Error", null);
+            }
+        } catch (Exception e) {
+            addAiBubble("Error membuka otak AI: " + e.getMessage(), "Error", null);
+        }
+        updateStatsBadge();
+    }
+
+    private void updateStatsBadge() {
+        double pssMb = Debug.getPss() / 1024.0;
+        String text = String.format(Locale.US,
+                "Disk: %.2f/%.0f MB  •  RAM: %.1f/%.0f MB",
+                apkSizeMb, LIMIT_DISK_MB, pssMb, LIMIT_RAM_MB);
+        statsBadge.setText(text);
+        if (pssMb > LIMIT_RAM_MB) {
+            statsBadge.setTextColor(Color.parseColor("#F59E0B"));
+        } else {
+            statsBadge.setTextColor(Color.parseColor("#38BDF8"));
+        }
+    }
+
+    private void sendCurrentInput() {
+        String text = inputBox.getText().toString().trim();
+        if (text.isEmpty()) return;
+        inputBox.setText("");
+        handleUserMessage(text);
+    }
+
+    private String nowString() {
+        SimpleDateFormat sdf = new SimpleDateFormat("EEEE, d MMM yyyy HH:mm", new Locale("id", "ID"));
+        return sdf.format(new Date());
+    }
+
+    private void handleUserMessage(String text) {
+        addUserBubble(text);
+        if (!brainReady) {
+            addAiBubble("Otak AI belum siap.", "Error", null);
+            return;
+        }
+        String dt = nowString();
+        boolean useWeb = webEnabled;
+
+        worker.execute(() -> {
+            String[] res = NativeBrain.chat(text, dt, useWeb);
+            String reply = res[0];
+            int action = 0;
+            try { action = Integer.parseInt(res[1]); } catch (Exception ignored) {}
+            String query = res[2];
+            String url = res[3];
+            String sourceTag = res[4];
+
+            if (action == NativeBrain.ACTION_OPEN_BROWSER) {
+                uiHandler.post(() -> {
+                    addAiBubble(reply, sourceTag, url);
+                    openExternalUrl(url);
+                });
+                return;
+            }
+
+            if (action == NativeBrain.ACTION_NEED_WEB || action == NativeBrain.ACTION_NEED_WIKI) {
+                final TextView pendingView = createPendingBubble("Mencari \"" + query + "\" (streaming chunk 4 KB)...");
+                WebSearcher.SearchResult sr = WebSearcher.search(query, action == NativeBrain.ACTION_NEED_WIKI);
+                if (sr == null) {
+                    uiHandler.post(() -> {
+                        removePendingBubble(pendingView);
+                        addAiBubble(
+                                "Gagal mengambil data internet. Pastikan HP tersambung internet, atau ketik \"buka " + query + "\" untuk membuka langsung di browser.",
+                                "Offline/Timeout", null);
+                    });
+                    return;
+                }
+                String[] rag = NativeBrain.summarizeWeb(query, sr.plainText, sr.url, sr.title);
+                String ragReply = rag[0];
+                String ragUrl = TextUtils.isEmpty(rag[3]) ? sr.url : rag[3];
+                String ragTag = rag[4];
+                uiHandler.post(() -> {
+                    removePendingBubble(pendingView);
+                    addAiBubble(ragReply, ragTag, ragUrl);
+                    updateStatsBadge();
+                });
+                return;
+            }
+
+            uiHandler.post(() -> {
+                addAiBubble(reply, sourceTag, TextUtils.isEmpty(url) ? null : url);
+                updateStatsBadge();
+            });
+        });
+    }
+
+    private TextView createPendingBubble(String msg) {
+        final TextView[] holder = new TextView[1];
+        final CountDownLatch latch = new CountDownLatch(1);
+        uiHandler.post(() -> {
+            try {
+                TextView tv = new TextView(this);
+                tv.setText(msg);
+                tv.setTextColor(Color.parseColor("#8B949E"));
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                tv.setBackgroundResource(R.drawable.bg_msg_ai);
+                tv.setPadding(dp(14), dp(10), dp(14), dp(10));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.bottomMargin = dp(8);
+                chatContainer.addView(tv, lp);
+                scrollToBottom();
+                holder[0] = tv;
+            } finally {
+                latch.countDown();
+            }
+        });
+        try { latch.await(); } catch (InterruptedException ignored) {}
+        return holder[0];
+    }
+
+    private void removePendingBubble(TextView v) {
+        if (v != null && v.getParent() == chatContainer) {
+            chatContainer.removeView(v);
+        }
+    }
+
+    private void addUserBubble(String text) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.END);
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(Color.parseColor("#FFFFFF"));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tv.setBackgroundResource(R.drawable.bg_msg_user);
+        tv.setPadding(dp(14), dp(10), dp(14), dp(10));
+        tv.setMaxWidth(dp(290));
+        row.addView(tv);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(8);
+        chatContainer.addView(row, lp);
+        scrollToBottom();
+    }
+
+    private void addAiBubble(String text, String tag, String url) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundResource(R.drawable.bg_msg_ai);
+        card.setPadding(dp(14), dp(10), dp(14), dp(10));
+
+        if (!TextUtils.isEmpty(tag)) {
+            TextView tvTag = new TextView(this);
+            tvTag.setText(tag);
+            tvTag.setTextColor(Color.parseColor("#38BDF8"));
+            tvTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+            tvTag.setTypeface(Typeface.DEFAULT_BOLD);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.bottomMargin = dp(3);
+            card.addView(tvTag, tlp);
+        }
+
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(Color.parseColor("#F0F6FC"));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tv.setLineSpacing(dp(2), 1.0f);
+        card.addView(tv);
+
+        if (!TextUtils.isEmpty(url)) {
+            TextView linkBtn = new TextView(this);
+            linkBtn.setText("↗ Buka Sumber di Browser");
+            linkBtn.setTextColor(Color.parseColor("#22C55E"));
+            linkBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            linkBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            linkBtn.setPadding(0, dp(8), 0, dp(2));
+            linkBtn.setOnClickListener(v -> openExternalUrl(url));
+            card.addView(linkBtn);
+        }
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(32);
+        lp.bottomMargin = dp(8);
+        chatContainer.addView(card, lp);
+        scrollToBottom();
+    }
+
+    private void openExternalUrl(String url) {
+        if (TextUtils.isEmpty(url)) return;
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "Tidak ada aplikasi browser untuk membuka link", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void scrollToBottom() {
+        chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    @Override
+    protected void onDestroy() {
+        uiHandler.removeCallbacks(statsTicker);
+        worker.shutdownNow();
+        if (brainReady) {
+            NativeBrain.close();
+            brainReady = false;
+        }
+        super.onDestroy();
+    }
+}

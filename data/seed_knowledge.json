@@ -1,0 +1,345 @@
+{
+  "intents": {
+    "greeting": [
+      "halo", "hai", "hi", "hello", "hey", "p", "ping", "yo",
+      "selamat pagi", "selamat siang", "selamat sore", "selamat malam",
+      "assalamualaikum", "salam", "halo ai", "hai bot", "halo asisten",
+      "apa kabar halo", "pagi", "siang", "sore", "malam", "permisi"
+    ],
+    "farewell": [
+      "dadah", "bye", "goodbye", "selamat tinggal", "sampai jumpa",
+      "pamit", "saya mau tidur", "off dulu", "keluar", "udah dulu ya",
+      "sampai nanti", "see you", "selamat malam tidur", "bye bye"
+    ],
+    "identity": [
+      "siapa kamu", "namamu siapa", "kamu itu apa", "kamu siapa",
+      "dibuat pakai apa", "berapa ukuranmu", "berapa ram kamu",
+      "siapa pembuatmu", "kamu ai apa", "model apa ini",
+      "apakah kamu chatgpt", "apakah kamu offline", "spesifikasi kamu",
+      "bagaimana cara kerjamu", "kenapa ram kamu kecil"
+    ],
+    "thanks": [
+      "terima kasih", "makasih", "makasih ya", "thanks", "thank you",
+      "mantap", "keren", "bagus banget", "oke makasih", "sip makasih",
+      "terima kasih banyak", "sangat membantu", "nice", "good job", "jos"
+    ],
+    "help": [
+      "bantuan", "help", "fitur", "cara pakai", "apa yang bisa kamu lakukan",
+      "perintah apa saja", "menu", "panduan", "command", "bisa apa aja",
+      "gimana cara search", "gimana cara simpan memori", "tutor pakai"
+    ],
+    "math": [
+      "hitung 2 + 2", "berapa 15 * 8", "100 / 4 berapa", "25 + 75",
+      "hasil dari 120 - 45", "hitung 10^2", "berapa 2^10", "akar 144",
+      "sqrt(81)", "hitung persen 20% dari 150", "50 + 50 * 2",
+      "kalkulator", "tolong hitung", "berapa hasil dari", "10 + 5 * 3",
+      "1000 / 25", "7 * 9", "250 - 99", "3.14 * 10"
+    ],
+    "time_date": [
+      "jam berapa sekarang", "sekarang jam berapa", "hari ini tanggal berapa",
+      "tanggal berapa hari ini", "sekarang hari apa", "bulan apa sekarang",
+      "tahun berapa sekarang", "waktu sekarang", "cek jam", "kalender hari ini"
+    ],
+    "web_search": [
+      "cari di internet", "search", "cari info terbaru", "googling",
+      "berita terbaru hari ini", "update terbaru", "siapa presiden sekarang",
+      "harga emas hari ini", "harga bitcoin sekarang", "skor bola hari ini",
+      "cuaca hari ini jakarta", "cari tentang", "tolong cari di web",
+      "cek online", "carikan informasi terbaru", "kurs dolar hari ini",
+      "berita teknologi terbaru", "tren hari ini", "rilis terbaru"
+    ],
+    "wiki_search": [
+      "wikipedia", "cari di wikipedia", "buka wiki", "info wiki tentang",
+      "artikel wikipedia", "jelaskan secara singkat dari wiki",
+      "ringkasan wikipedia", "ensiklopedia tentang", "wiki sejarah indonesia"
+    ],
+    "open_browser": [
+      "buka browser", "buka google", "buka youtube", "buka github",
+      "buka situs", "buka website", "buka https://", "buka wikipedia di browser",
+      "buka chrome", "arahkan ke browser", "open browser", "kunjungi halaman",
+      "buka reddit", "buka kompas", "buka detik", "buka link"
+    ],
+    "remember": [
+      "ingat bahwa saya suka kopi", "ingat namaku budi", "catat ini",
+      "simpan memori", "tolong ingat", "namaku adalah andi",
+      "saya tinggal di bandung", "ingat jadwal rapat besok", "simpan catatan",
+      "tambahkan ke memori", "favoritku warna biru", "ingat nomor ini"
+    ],
+    "recall": [
+      "apa yang kamu ingat", "tampilkan memori", "lihat catatan",
+      "siapa namaku", "kamu ingat namaku tidak", "baca memori",
+      "daftar ingatan", "hapus memori", "lupakan semua", "reset memori",
+      "bersihkan catatan", "apa saja yang saya suruh ingat"
+    ],
+    "smalltalk": [
+      "apa kabar", "gimana kabarmu", "lagi ngapain", "aku bosan",
+      "cerita lucu", "buat lelucon", "jokes receh", "kasih motivasi",
+      "kata kata bijak", "aku capek", "aku sedih", "semangat dong",
+      "kamu pintar gak", "bisa jadi temanku", "rekomendasi kegiatan",
+      "ngobrol yuk", "curhat", "kenapa hidup susah", "hibur aku"
+    ],
+    "knowledge": [
+      "apa itu artificial intelligence", "jelaskan tentang cpu",
+      "siapa penemu lampu", "apa ibukota indonesia", "bagaimana hujan terjadi",
+      "kenapa langit berwarna biru", "apa itu fotosintesis", "jelaskan gravitasi",
+      "apa itu termux", "cara kerja ram", "beda ram dan rom",
+      "apa itu android", "siapa ir soekarno", "kapan indonesia merdeka",
+      "apa itu python", "apa itu bahasa c", "bagaimana cara kerja internet",
+      "apa itu dna", "berapa jumlah planet di tata surya", "apa itu blockchain",
+      "siapa einstein", "apa itu opengl", "cara menghemat baterai hp",
+      "apa itu linux", "apa itu html", "apa itu algoritma"
+    ]
+  },
+  "qa": [
+    {
+      "q": "apa itu artificial intelligence kecerdasan buatan ai",
+      "a": "AI (Kecerdasan Buatan) adalah teknologi komputer yang dirancang meniru kemampuan manusia seperti memahami bahasa, mengenali pola, belajar dari data, dan mengambil keputusan.",
+      "k": "ai artificial intelligence kecerdasan buatan machine learning komputer"
+    },
+    {
+      "q": "apa itu machine learning pembelajaran mesin",
+      "a": "Machine Learning adalah cabang AI di mana program belajar pola dari data tanpa harus diberi aturan manual satu per satu. Contohnya klasifikasi teks, rekomendasi video, dan deteksi spam.",
+      "k": "machine learning ml data pola training model neural network"
+    },
+    {
+      "q": "beda ram dan rom penyimpanan memori hp",
+      "a": "RAM adalah memori kerja sementara (cepat, hilang saat HP mati) untuk aplikasi yang sedang berjalan. ROM/penyimpanan adalah tempat menyimpan file, foto, dan aplikasi secara permanen.",
+      "k": "ram rom beda memori penyimpanan hp android sementara permanen"
+    },
+    {
+      "q": "apa itu cpu prosesor komputer hp",
+      "a": "CPU (Central Processing Unit) adalah otak utama perangkat yang menjalankan instruksi program, perhitungan logika, dan mengatur kerja komponen lain seperti RAM dan penyimpanan.",
+      "k": "cpu prosesor core otak komputer hp arm64 snapdragon mediatek"
+    },
+    {
+      "q": "apa itu gpu kartu grafis opengl es",
+      "a": "GPU (Graphics Processing Unit) adalah chip khusus yang memproses gambar, animasi, video, dan grafis 3D secara paralel. Di Android, aplikasi 3D umum memakai API OpenGL ES atau Vulkan.",
+      "k": "gpu grafis 3d opengl vulkan shader android game"
+    },
+    {
+      "q": "bagaimana cara kerja internet tcp ip http",
+      "a": "Internet menghubungkan jutaan perangkat lewat protokol TCP/IP. Saat kamu membuka situs, perangkat mengirim permintaan HTTP/HTTPS ke server melalui DNS, lalu server mengirim balik data dalam paket kecil.",
+      "k": "internet jaringan tcp ip http https dns server paket"
+    },
+    {
+      "q": "apa itu rag retrieval augmented generation search ai kecil",
+      "a": "RAG (Retrieval-Augmented Generation) adalah teknik di mana AI tidak menghafal seluruh dunia di dalam otaknya. Saat butuh fakta, AI mencari potongan teks relevan secara streaming dari internet/database lalu merangkumnya dengan buffer kecil.",
+      "k": "rag retrieval search streaming hemat ram internet context window"
+    },
+    {
+      "q": "bagaimana kamu bisa search internet dengan ram 54 mb",
+      "a": "Aku memakai Streaming RAG: halaman web tidak dimuat utuh (tanpa WebView/CSS/JS). Teks dibaca per potongan 4 KB, tag HTML langsung dibuang, lalu hanya Top-5 kalimat paling relevan (sekitar 2 KB) yang disimpan di buffer otak C untuk dirangkum.",
+      "k": "54 mb ram search browser streaming chunk html buffer hemat"
+    },
+    {
+      "q": "apa itu bahasa c pemrograman native ndk",
+      "a": "Bahasa C adalah bahasa pemrograman tingkat rendah yang sangat cepat dan hemat memori. Di Android, kode C dikompilasi lewat NDK menjadi library native (.so) yang bisa berjalan langsung di CPU ARM64 tanpa overhead virtual machine.",
+      "k": "bahasa c pemrograman native ndk so arm64 cepat ringan"
+    },
+    {
+      "q": "apa itu termux android linux terminal",
+      "a": "Termux adalah emulator terminal dan lingkungan Linux di Android yang memungkinkan kamu menjalankan shell bash, git, gh, python, dan skrip otomatisasi langsung dari HP tanpa perlu PC atau root.",
+      "k": "termux android linux terminal bash git cli"
+    },
+    {
+      "q": "apa itu github actions ci cd build cloud",
+      "a": "GitHub Actions adalah layanan otomatisasi cloud di GitHub yang menjalankan kompilasi, pengujian, training model, dan pembuatan APK otomatis di server mereka—sangat cocok agar HP tidak terbebani build berat.",
+      "k": "github actions workflow ci cd build apk cloud otomatis"
+    },
+    {
+      "q": "apa itu kuantisasi int8 int4 kompresi model ai",
+      "a": "Kuantisasi mengubah bobot model AI dari angka desimal 32-bit (FP32) menjadi bilangan bulat 8-bit (INT8) atau 4-bit (INT4). Ukuran file dan pemakaian RAM turun 4x hingga 8x lipat dengan penurunan akurasi minimal.",
+      "k": "kuantisasi quantization int8 int4 fp32 kompresi ram ringan"
+    },
+    {
+      "q": "apa itu mmap memory mapped file zero copy",
+      "a": "mmap adalah fitur sistem operasi yang memetakan file model langsung ke ruang alamat memori. Sistem hanya memuat halaman data yang benar-benar dibaca sehingga jauh lebih hemat RAM daripada menyalin seluruh file ke heap.",
+      "k": "mmap memory map file zero copy hemat ram os linux android"
+    },
+    {
+      "q": "apa itu python bahasa pemrograman",
+      "a": "Python adalah bahasa pemrograman populer dengan sintaks mudah dibaca. Banyak dipakai untuk AI, analisis data, otomatisasi, dan backend web, meskipun lebih berat RAM dibanding C saat runtime.",
+      "k": "python bahasa pemrograman ai data science skrip"
+    },
+    {
+      "q": "apa itu linux sistem operasi open source",
+      "a": "Linux adalah kernel sistem operasi open-source yang dibuat oleh Linus Torvalds tahun 1991. Linux menjadi dasar server internet, superkomputer, hingga Android.",
+      "k": "linux kernel os open source linus torvalds android server"
+    },
+    {
+      "q": "apa itu android sistem operasi google",
+      "a": "Android adalah sistem operasi seluler berbasis kernel Linux yang dikembangkan untuk layar sentuh. Aplikasi Android umumnya ditulis dalam Java/Kotlin dan bisa memanggil engine C/C++ via JNI.",
+      "k": "android google os hp apk java kotlin jni linux"
+    },
+    {
+      "q": "apa itu html css javascript web",
+      "a": "HTML menyusun struktur halaman web, CSS mengatur tampilan visual dan warna, sedangkan JavaScript membuat interaksi dinamis di browser. Untuk AI hemat RAM, hanya teks bersih HTML yang diambil.",
+      "k": "html css javascript web browser dom halaman"
+    },
+    {
+      "q": "apa itu algoritma struktur data pemrograman",
+      "a": "Algoritma adalah langkah-langkah logis terurut untuk menyelesaikan masalah, seperti pencarian biner, pengurutan, atau BM25 untuk meranking hasil pencarian teks.",
+      "k": "algoritma bm25 struktur data sorting searching logika"
+    },
+    {
+      "q": "apa itu blockchain kripto desentralisasi",
+      "a": "Blockchain adalah buku besar digital terdistribusi yang mencatat transaksi dalam blok-blok yang saling terhubung dengan kriptografi sehingga sangat sulit diubah secara sepihak.",
+      "k": "blockchain kripto bitcoin desentralisasi hash blok"
+    },
+    {
+      "q": "kapan indonesia merdeka proklamasi 17 agustus 1945",
+      "a": "Indonesia memproklamasikan kemerdekaannya pada tanggal 17 Agustus 1945 di Jalan Pegangsaan Timur 56, Jakarta, oleh Soekarno dan Mohammad Hatta.",
+      "k": "indonesia merdeka 17 agustus 1945 proklamasi soekarno hatta"
+    },
+    {
+      "q": "siapa ir soekarno presiden pertama indonesia",
+      "a": "Ir. Soekarno (Bung Karno) adalah proklamator dan Presiden pertama Republik Indonesia (1945–1967) yang juga dikenal sebagai penggali Pancasila.",
+      "k": "soekarno bung karno presiden pertama indonesia pancasila"
+    },
+    {
+      "q": "siapa mohammad hatta wakil presiden pertama",
+      "a": "Drs. Mohammad Hatta (Bung Hatta) adalah proklamator dan Wakil Presiden pertama Indonesia yang juga dikenal sebagai Bapak Koperasi Indonesia.",
+      "k": "mohammad hatta bung hatta wakil presiden koperasi proklamator"
+    },
+    {
+      "q": "apa ibukota indonesia jakarta nusantara",
+      "a": "Jakarta adalah ibukota bersejarah dan pusat ekonomi Indonesia, sementara Ibu Kota Nusantara (IKN) di Kalimantan Timur ditetapkan pemerintah sebagai rencana ibu kota baru.",
+      "k": "ibukota indonesia jakarta ikn nusantara kalimantan"
+    },
+    {
+      "q": "apa dasar negara indonesia pancasila",
+      "a": "Dasar negara Indonesia adalah Pancasila yang terdiri dari 5 sila: Ketuhanan, Kemanusiaan, Persatuan, Kerakyatan, dan Keadilan Sosial.",
+      "k": "pancasila dasar negara indonesia 5 sila"
+    },
+    {
+      "q": "berapa jumlah provinsi pulau di indonesia",
+      "a": "Indonesia adalah negara kepulauan dengan lebih dari 17.000 pulau dan 38 provinsi yang membentang dari Sabang hingga Merauke.",
+      "k": "indonesia pulau 17000 provinsi 38 sabang merauke"
+    },
+    {
+      "q": "kenapa langit berwarna biru rayleigh scattering",
+      "a": "Langit tampak biru karena hamburan Rayleigh: molekul udara di atmosfer menghamburkan cahaya matahari bergelombang pendek (biru) jauh lebih kuat ke segala arah dibanding cahaya merah.",
+      "k": "langit biru rayleigh cahaya matahari atmosfer hamburan"
+    },
+    {
+      "q": "bagaimana hujan terjadi siklus air kondensasi",
+      "a": "Hujan terjadi melalui siklus air: panas matahari menguapkan air laut/sungai (evaporasi), uap naik lalu mendingin menjadi awan (kondensasi), dan saat titik air cukup berat ia jatuh sebagai hujan (presipitasi).",
+      "k": "hujan siklus air evaporasi kondensasi awan presipitasi"
+    },
+    {
+      "q": "apa itu fotosintesis tumbuhan klorofil",
+      "a": "Fotosintesis adalah proses tumbuhan hijau mengubah sinar matahari, air (H2O), dan karbon dioksida (CO2) dengan bantuan klorofil menjadi glukosa (makanan) dan oksigen (O2).",
+      "k": "fotosintesis tumbuhan klorofil oksigen co2 matahari"
+    },
+    {
+      "q": "jelaskan gravitasi gaya tarik bumi newton",
+      "a": "Gravitasi adalah gaya tarik-menarik antar benda bermassa. Di permukaan Bumi, percepatan gravitasi sekitar 9,8 m/s² yang membuat benda jatuh ke bawah dan menjaga Bulan mengorbit Bumi.",
+      "k": "gravitasi gaya tarik bumi newton massa 9.8"
+    },
+    {
+      "q": "berapa jumlah planet di tata surya urutan",
+      "a": "Ada 8 planet di tata surya kita berurutan dari Matahari: Merkurius, Venus, Bumi, Mars, Jupiter, Saturnus, Uranus, dan Neptunus. (Pluto kini digolongkan planet kerdil.)",
+      "k": "planet tata surya 8 merkurius venus bumi mars jupiter saturnus uranus neptunus"
+    },
+    {
+      "q": "apa itu dna genetika makhluk hidup",
+      "a": "DNA (Deoxyribonucleic Acid) adalah molekul berbentuk heliks ganda yang menyimpan kode genetik untuk pertumbuhan, fungsi, dan sifat keturunan semua makhluk hidup.",
+      "k": "dna genetika sel heliks kromosom biologi"
+    },
+    {
+      "q": "siapa albert einstein relativitas fisika",
+      "a": "Albert Einstein adalah fisikawan teori kelahiran Jerman yang terkenal lewat teori relativitas dan rumus kesetaraan massa-energi E = mc². Ia meraih Nobel Fisika tahun 1921.",
+      "k": "einstein fisika relativitas e=mc2 nobel ilmuwan"
+    },
+    {
+      "q": "siapa penemu lampu pijar thomas edison",
+      "a": "Thomas Alva Edison dikenal memopulerkan dan mematenkan lampu pijar komersial yang tahan lama pada tahun 1879, setelah sebelumnya beberapa ilmuwan merintis konsep awal lampu listrik.",
+      "k": "penemu lampu thomas edison pijar listrik 1879"
+    },
+    {
+      "q": "siapa penemu telepon alexander graham bell",
+      "a": "Alexander Graham Bell menerima paten telepon pertama pada tahun 1876 di Amerika Serikat yang memungkinkan transmisi suara manusia lewat kabel listrik.",
+      "k": "penemu telepon alexander graham bell 1876 suara"
+    },
+    {
+      "q": "siapa isaac newton hukum gerak apel gravitasi",
+      "a": "Sir Isaac Newton adalah ilmuwan Inggris abad ke-17 yang merumuskan tiga hukum gerak, hukum gravitasi universal, dan bersama Leibniz mengembangkan kalkulus.",
+      "k": "isaac newton fisika gravitasi hukum gerak kalkulus"
+    },
+    {
+      "q": "apa rumus air kimia h2o",
+      "a": "Rumus kimia air adalah H2O, artinya setiap satu molekul air tersusun dari dua atom hidrogen (H) dan satu atom oksigen (O).",
+      "k": "air rumus kimia h2o hidrogen oksigen"
+    },
+    {
+      "q": "berapa kecepatan cahaya di ruang hampa",
+      "a": "Kecepatan cahaya di ruang hampa adalah tepat 299.792.458 meter per detik (sekitar 300.000 km/detik).",
+      "k": "kecepatan cahaya fisika 300000 km detik hampa"
+    },
+    {
+      "q": "berapa suhu titik didih dan titik beku air",
+      "a": "Pada tekanan udara normal (1 atm), air membeku pada 0°C dan mendidih pada 100°C.",
+      "k": "titik didih beku air 100 0 celcius suhu"
+    },
+    {
+      "q": "cara menghemat baterai hp android awet",
+      "a": "Tips hemat baterai Android: turunkan kecerahan layar, pakai mode gelap, batasi aplikasi latar belakang, matikan GPS/Bluetooth saat tidak dipakai, dan hindari suhu HP terlalu panas.",
+      "k": "hemat baterai hp android layar gelap awet panas"
+    },
+    {
+      "q": "cara mempercepat hp android lemot ram 4gb",
+      "a": "Tips HP RAM 4 GB tetap lancar: hapus cache/aplikasi yang jarang dipakai, sisakan ruang kosong storage minimal 15%, kurangi animasi di Opsi Pengembang, dan pakai aplikasi ringan seperti APK native.",
+      "k": "cepat hp android lemot ram 4gb ringan storage cache"
+    },
+    {
+      "q": "tips belajar coding pemrograman dari hp",
+      "a": "Mulailah dari logika dasar (variabel, kondisi, loop, fungsi). Latihan kecil setiap hari di Termux, simpan proyek di GitHub, dan gunakan GitHub Actions untuk compile/build berat agar HP tetap adem.",
+      "k": "belajar coding pemrograman hp termux github pemula"
+    },
+    {
+      "q": "apa itu git dan github version control",
+      "a": "Git adalah sistem pengatur versi kode untuk mencatat riwayat perubahan. GitHub adalah layanan cloud untuk menyimpan repositori Git, berkolaborasi, dan menjalankan build otomatis.",
+      "k": "git github repo commit push pull version control"
+    },
+    {
+      "q": "apa itu api application programming interface",
+      "a": "API adalah jembatan komunikasi antar aplikasi. Contohnya, aplikasi kita memanggil API Wikipedia atau DuckDuckGo untuk mendapatkan ringkasan teks bersih tanpa memuat desain halaman web yang berat.",
+      "k": "api json rest endpoint server data aplikasi"
+    },
+    {
+      "q": "apa itu dns domain name system",
+      "a": "DNS ibarat buku telepon internet yang menerjemahkan nama domain seperti id.wikipedia.org menjadi alamat IP angka agar komputer tahu ke mana harus terhubung.",
+      "k": "dns domain ip alamat internet situs"
+    },
+    {
+      "q": "apa itu vpn jaringan pribadi virtual",
+      "a": "VPN (Virtual Private Network) membuat jalur terenkripsi antara perangkatmu dan server VPN untuk melindungi privasi lalu lintas data di jaringan publik seperti Wi-Fi gratis.",
+      "k": "vpn privasi enkripsi wifi jaringan"
+    },
+    {
+      "q": "apa itu virus malware phishing keamanan siber",
+      "a": "Malware adalah perangkat lunak berbahaya (virus, trojan, spyware). Phishing adalah penipuan lewat tautan/pesan palsu untuk mencuri password atau OTP. Jangan pernah bagikan OTP ke siapa pun.",
+      "k": "virus malware phishing keamanan otp password siber"
+    },
+    {
+      "q": "apa manfaat minum air putih kesehatan",
+      "a": "Minum air putih cukup (sekitar 2 liter/hari untuk dewasa) membantu menjaga konsentrasi, suhu tubuh, melancarkan pencernaan, dan mencegah dehidrasi.",
+      "k": "air putih kesehatan dehidrasi minum liter"
+    },
+    {
+      "q": "berapa jam tidur ideal manusia dewasa remaja",
+      "a": "Remaja butuh sekitar 8–10 jam tidur per malam, sedangkan orang dewasa idealnya 7–9 jam agar otak dapat memulihkan memori dan energi tubuh.",
+      "k": "tidur ideal jam kesehatan otak istirahat"
+    },
+    {
+      "q": "apa itu jantung fungsi organ manusia",
+      "a": "Jantung adalah organ otot seukuran kepalan tangan yang memompa darah kaya oksigen dan nutrisi ke seluruh tubuh melalui pembuluh darah sepanjang waktu.",
+      "k": "jantung darah organ tubuh oksigen kesehatan"
+    },
+    {
+      "q": "apa itu bm25 pencarian teks ranking",
+      "a": "BM25 adalah algoritma pencocokan teks klasik yang menilai seberapa relevan sebuah kalimat terhadap kata kunci dengan memperhitungkan frekuensi kata langka (IDF) dan panjang kalimat.",
+      "k": "bm25 idf tf ranking pencarian teks rag"
+    }
+  ]
+}

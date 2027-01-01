@@ -1,0 +1,182 @@
+name: Train & Build MiniAI-17MB APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install NumPy
+        run: python -m pip install --no-cache-dir numpy
+
+      - name: Train brain.bin (INT8 Neural Intent + SVD Semantic + Wiki ID)
+        run: |
+          mkdir -p build
+          python scripts/train_brain.py \
+            --seed data/seed_knowledge.json \
+            --out build/brain.bin \
+            --fetch-wiki \
+            --max-wiki 260 \
+            --feat-buckets 8192 \
+            --hidden-dim 128 \
+            --idf-buckets 8192 \
+            --embed-dim 96 \
+            --epochs 35
+          ls -lh build/brain.bin
+
+      - name: Compile & test Linux x86_64 CLI engine (verify RAM <= 54 MB)
+        run: |
+          gcc -O2 -Wall -Wextra -std=c11 \
+            native/brain_engine.c native/cli_main.c \
+            -lm -o build/miniai-cli
+          ./build/miniai-cli build/brain.bin --test
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK platform, build-tools, and NDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
+
+      - name: Cross-compile libminiai.so (ARM64 arm64-v8a)
+        run: |
+          NDK="$ANDROID_HOME/ndk/26.3.11579264"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
+          STRIP="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          mkdir -p build/apk_stage/lib/arm64-v8a
+          "$CC" -O2 -fPIC -shared -Wall -Wextra -std=c11 \
+            -Wl,-z,max-page-size=16384 \
+            native/brain_engine.c native/jni_bridge.c \
+            -lm -llog \
+            -o build/apk_stage/lib/arm64-v8a/libminiai.so
+          "$STRIP" --strip-unneeded build/apk_stage/lib/arm64-v8a/libminiai.so
+          ls -lh build/apk_stage/lib/arm64-v8a/libminiai.so
+
+      - name: Build, package, align & sign MiniAI-17MB APK (no Gradle/AndroidX bloat)
+        run: |
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+          JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          WORK="build/android_work"
+          mkdir -p "$WORK/gen" "$WORK/classes" "$WORK/dex" "$WORK/compiled_res"
+
+          # 1. Compile resources with aapt2
+          "$BT/aapt2" compile --dir android/res -o "$WORK/compiled_res.zip"
+
+          # 2. Link resources + AndroidManifest.xml + generate R.java
+          "$BT/aapt2" link \
+            -o "$WORK/unaligned.apk" \
+            -I "$JAR" \
+            --manifest android/AndroidManifest.xml \
+            --java "$WORK/gen" \
+            "$WORK/compiled_res.zip"
+
+          # 3. Compile Java sources (pure Android SDK, zero external deps)
+          javac --release 11 -cp "$JAR" -d "$WORK/classes" \
+            $(find android/src "$WORK/gen" -name "*.java")
+
+          # 4. Dex bytecode with d8
+          "$BT/d8" --lib "$JAR" --min-api 21 --output "$WORK/dex" \
+            $(find "$WORK/classes" -name "*.class")
+
+          # 5. Add classes.dex, libminiai.so, and UNCOMPRESSED brain.bin (for zero-copy mmap!)
+          cp "$WORK/dex/classes.dex" build/apk_stage/classes.dex
+          mkdir -p build/apk_stage/assets
+          cp build/brain.bin build/apk_stage/assets/brain.bin
+
+          ABS_APK="$(pwd)/$WORK/unaligned.apk"
+          (cd build/apk_stage && zip -u -9 "$ABS_APK" classes.dex lib/arm64-v8a/libminiai.so)
+          (cd build/apk_stage && zip -u -0 "$ABS_APK" assets/brain.bin)
+
+          # 6. Zipalign (4-byte page-friendly for mmap + native libs)
+          "$BT/zipalign" -f -p 4 "$WORK/unaligned.apk" "$WORK/aligned.apk"
+
+          # 7. Sign APK (debug keystore generated in runner for instant install)
+          keytool -genkeypair -v \
+            -keystore "$WORK/debug.keystore" \
+            -storepass android -alias miniai -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=MiniAI17MB,O=Personal,C=ID"
+
+          "$BT/apksigner" sign \
+            --ks "$WORK/debug.keystore" \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --ks-key-alias miniai \
+            --out build/mini-ai-17mb.apk \
+            "$WORK/aligned.apk"
+
+          "$BT/apksigner" verify --verbose build/mini-ai-17mb.apk
+
+      - name: Verify strict <= 17 MB APK storage budget
+        run: |
+          SIZE_BYTES=$(stat -c%s build/mini-ai-17mb.apk)
+          LIMIT_BYTES=$((17 * 1024 * 1024))
+          SIZE_MB=$(python -c "print(f'{$SIZE_BYTES / (1024*1024):.2f}')")
+          echo "APK size: $SIZE_BYTES bytes ($SIZE_MB MB) / 17.00 MB limit"
+          if [ "$SIZE_BYTES" -gt "$LIMIT_BYTES" ]; then
+            echo "FAIL: APK exceeds 17 MB budget!"
+            exit 1
+          fi
+          BRAIN_BYTES=$(stat -c%s build/brain.bin)
+          BRAIN_MB=$(python -c "print(f'{$BRAIN_BYTES / (1024*1024):.2f}')")
+          echo "brain.bin size: $BRAIN_BYTES bytes ($BRAIN_MB MB)"
+
+          # Write summary
+          {
+            echo "## MiniAI-17MB Build Report"
+            echo "- **APK Size:** \`$SIZE_MB MB\` / 17.00 MB"
+            echo "- **brain.bin Size:** \`$BRAIN_MB MB\` (INT8 Neural + SVD + Wiki ID, uncompressed for mmap)"
+            echo "- **Arch:** \`arm64-v8a\` (Android 5.0+ / API 21+, optimal untuk Android 10 ARM64)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK & brain.bin artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mini-ai-17mb-release
+          path: |
+            build/mini-ai-17mb.apk
+            build/brain.bin
+            build/miniai-cli
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          APK_MB=$(python -c "import os; print(f'{os.path.getsize(\"build/mini-ai-17mb.apk\")/(1024*1024):.2f}')")
+          BRAIN_MB=$(python -c "import os; print(f'{os.path.getsize(\"build/brain.bin\")/(1024*1024):.2f}')")
+          unzip -lv build/mini-ai-17mb.apk | grep brain.bin
+          cat <<EOF > build/release_notes.md
+          Build otomatis GitHub Actions.
+          - **Ukuran APK:** ${APK_MB} MB (batas <= 17 MB)
+          - **Otak Offline (brain.bin):** ${BRAIN_MB} MB (INT8 Neural Intent MLP + SVD Semantic + Wikipedia ID, zero-copy mmap)
+          - **Streaming RAG:** Baca chunk HTTP 4 KB, buang HTML di C (buffer tetap), simpan Top-4 kalimat relevan.
+          - **RAM Budget:** <= 54 MB (engine C murni, nol AndroidX, nol WebView tertanam).
+          - **Arsitektur:** ARM64 (arm64-v8a), Android 5.0+.
+          EOF
+          gh release create "$TAG" build/mini-ai-17mb.apk build/brain.bin \
+            --title "MiniAI-17MB $TAG ($APK_MB MB)" \
+            --notes-file build/release_notes.md

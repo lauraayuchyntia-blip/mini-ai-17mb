@@ -145,6 +145,16 @@ public final class WebSearcher {
 
             // Strip HTML straight inside fixed C buffer (zero DOM!)
             String plain = NativeBrain.stripHtml(html);
+            // Also fetch & read the actual target webpage if found!
+            if (!foundUrl.equals(url)) {
+                String pageHtml = fetchCapped(foundUrl, 128 * 1024);
+                if (pageHtml != null && pageHtml.length() > 200) {
+                    String pagePlain = NativeBrain.stripHtml(pageHtml);
+                    if (pagePlain != null && pagePlain.length() > 100) {
+                        return new SearchResult(pagePlain, foundUrl, "Web Page: " + foundUrl);
+                    }
+                }
+            }
             if (plain == null || plain.length() < 30) return null;
             return new SearchResult(plain, foundUrl, "DuckDuckGo Lite");
         } catch (Exception ignored) {}

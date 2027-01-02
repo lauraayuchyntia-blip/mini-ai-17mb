@@ -67,7 +67,15 @@ jobs:
           "$SDKMGR" "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
           ls -la "$SDK/build-tools/34.0.0" "$SDK/ndk/26.3.11579264"
 
-      - name: Cross-compile libminiai.so (ARM64 arm64-v8a)
+      - name: Download SmolLM2-135M-Instruct-Q4_K_M.gguf (~95 MB)
+        run: |
+          mkdir -p build
+          curl -L --fail --retry 3 \
+            -o build/model.gguf \
+            "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf"
+          ls -lh build/model.gguf
+
+      - name: Cross-compile libminiai.so & libminiai_llm.so (llama.cpp ARM64)
         run: |
           NDK="$ANDROID_HOME/ndk/26.3.11579264"
           CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
@@ -79,7 +87,32 @@ jobs:
             -lm -llog \
             -o build/apk_stage/lib/arm64-v8a/libminiai.so
           "$STRIP" --strip-unneeded build/apk_stage/lib/arm64-v8a/libminiai.so
-          ls -lh build/apk_stage/lib/arm64-v8a/libminiai.so
+
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git build/llama_src
+          cmake -S build/llama_src -B build/llama_build \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-21 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_OPENMP=OFF \
+            -DLLAMA_CURL=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_SERVER=OFF
+          cmake --build build/llama_build --target llama -j4
+
+          CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang++"
+          "$CXX" -O2 -fPIC -shared -std=c++17 \
+            -Wl,-z,max-page-size=16384 \
+            -Ibuild/llama_src/include -Ibuild/llama_src/ggml/include \
+            native/jni_llama.cpp \
+            build/llama_build/src/libllama.a \
+            $(find build/llama_build/ggml -name "*.a" | tr '\n' ' ') \
+            -llog -lm -latomic \
+            -o build/apk_stage/lib/arm64-v8a/libminiai_llm.so
+          "$STRIP" --strip-unneeded build/apk_stage/lib/arm64-v8a/libminiai_llm.so
+          ls -lh build/apk_stage/lib/arm64-v8a/
 
       - name: Build, package, align & sign MiniAI-17MB APK (no Gradle/AndroidX bloat)
         run: |
@@ -111,10 +144,11 @@ jobs:
           cp "$WORK/dex/classes.dex" build/apk_stage/classes.dex
           mkdir -p build/apk_stage/assets
           cp build/brain.bin build/apk_stage/assets/brain.bin
+          cp build/model.gguf build/apk_stage/assets/model.gguf
 
           ABS_APK="$(pwd)/$WORK/unaligned.apk"
-          (cd build/apk_stage && zip -u -9 "$ABS_APK" classes.dex lib/arm64-v8a/libminiai.so)
-          (cd build/apk_stage && zip -u -0 "$ABS_APK" assets/brain.bin)
+          (cd build/apk_stage && zip -u -9 "$ABS_APK" classes.dex lib/arm64-v8a/libminiai.so lib/arm64-v8a/libminiai_llm.so)
+          (cd build/apk_stage && zip -u -0 "$ABS_APK" assets/brain.bin assets/model.gguf)
 
           # 6. Zipalign (4-byte page-friendly for mmap + native libs)
           "$BT/zipalign" -f -p 4 "$WORK/unaligned.apk" "$WORK/aligned.apk"
@@ -136,14 +170,14 @@ jobs:
 
           "$BT/apksigner" verify --verbose build/mini-ai-17mb.apk
 
-      - name: Verify strict <= 17 MB APK storage budget
+      - name: Verify strict <= 150 MB APK storage budget
         run: |
           SIZE_BYTES=$(stat -c%s build/mini-ai-17mb.apk)
-          LIMIT_BYTES=$((17 * 1024 * 1024))
+          LIMIT_BYTES=$((150 * 1024 * 1024))
           SIZE_MB=$(python -c "print(f'{$SIZE_BYTES / (1024*1024):.2f}')")
-          echo "APK size: $SIZE_BYTES bytes ($SIZE_MB MB) / 17.00 MB limit"
+          echo "APK size: $SIZE_BYTES bytes ($SIZE_MB MB) / 150.00 MB limit"
           if [ "$SIZE_BYTES" -gt "$LIMIT_BYTES" ]; then
-            echo "FAIL: APK exceeds 17 MB budget!"
+            echo "FAIL: APK exceeds 150 MB budget!"
             exit 1
           fi
           BRAIN_BYTES=$(stat -c%s build/brain.bin)
@@ -171,7 +205,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v2.3.${{ github.run_number }}"
+          TAG="v3.0.${{ github.run_number }}"
           APK_MB=$(python -c "import os; print(f'{os.path.getsize(\"build/mini-ai-17mb.apk\")/(1024*1024):.2f}')")
           BRAIN_MB=$(python -c "import os; print(f'{os.path.getsize(\"build/brain.bin\")/(1024*1024):.2f}')")
           unzip -lv build/mini-ai-17mb.apk | grep brain.bin

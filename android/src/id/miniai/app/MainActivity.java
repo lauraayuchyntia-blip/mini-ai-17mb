@@ -35,8 +35,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
-    private static final double LIMIT_DISK_MB = 17.0;
-    private static final double LIMIT_RAM_MB = 54.0;
+    private static final double LIMIT_DISK_MB = 150.0;
+    private static final double LIMIT_RAM_MB = 1024.0;
 
     private LinearLayout chatContainer;
     private ScrollView chatScroll;
@@ -48,6 +48,9 @@ public class MainActivity extends Activity {
     private boolean webEnabled = true;
     private boolean agentEnabled = true;
     private boolean brainReady = false;
+    private boolean llmReady = false;
+    private int maxTokens = 256;
+    private float temperature = 0.35f;
     private double apkSizeMb = 0.0;
 
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
@@ -99,7 +102,7 @@ public class MainActivity extends Activity {
         titleCol.setLayoutParams(tlp);
 
         TextView title = new TextView(this);
-        title.setText("MiniAI 17MB");
+        title.setText("MiniAI 150MB");
         title.setTextColor(Color.parseColor("#F0F6FC"));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -277,11 +280,31 @@ public class MainActivity extends Activity {
             if (rc == 0) {
                 brainReady = true;
                 addAiBubble(
-                        "Halo! MiniAI-17MB aktif (engine C murni + mmap zero-copy).\n"
-                                + "• Bisa chat offline, hitung matematika, & simpan memori.\n"
-                                + "• Saat butuh internet, aku pakai Streaming RAG (baca chunk 4 KB, buang HTML, simpan Top-4 kalimat) biar RAM tetap ringan!\n"
-                                + "• Ketik \"buka youtube\" untuk membuka browser eksternal.",
-                        "Siap Offline + RAG", null);
+                        "MiniAI-150MB siap! Memuat model LLM (SmolLM2-135M) di background...",
+                        "System", null);
+                worker.execute(() -> {
+                    try {
+                        File modelFile = new File(getFilesDir(), "model.gguf");
+                        if (!modelFile.exists() || modelFile.length() < 1000000L) {
+                            try (java.io.InputStream in = getAssets().open("model.gguf");
+                                 java.io.FileOutputStream out = new java.io.FileOutputStream(modelFile)) {
+                                byte[] buf = new byte[65536];
+                                int n;
+                                while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                            }
+                        }
+                        int lrc = LlamaBridge.initModel(modelFile.getAbsolutePath(), memPath, 4);
+                        llmReady = (lrc == 0);
+                        uiHandler.post(() -> {
+                            addAiBubble(llmReady
+                                    ? "LLM Coding & Web Reader aktif! Siap ngoding dasar, baca halaman web penuh, & mikir."
+                                    : "Mode hybrid aktif (LLM fallback).", "LLM Ready", null);
+                            updateStatsBadge();
+                        });
+                    } catch (Exception ex) {
+                        uiHandler.post(() -> addAiBubble("Info LLM: " + ex.getMessage(), "Warning", null));
+                    }
+                });
             } else {
                 addAiBubble("Gagal memuat brain.bin (rc=" + rc + ").", "Error", null);
             }
@@ -327,6 +350,30 @@ public class MainActivity extends Activity {
         boolean useAgent = agentEnabled;
 
         worker.execute(() -> {
+            if (llmReady) {
+                String webCtx = "";
+                String srcUrl = null;
+                if (useWeb && (text.toLowerCase().contains("cari") || text.toLowerCase().contains("http") ||
+                        text.toLowerCase().contains("terbaru") || text.toLowerCase().contains("berita") ||
+                        text.toLowerCase().contains("harga") || text.toLowerCase().contains("apa itu"))) {
+                    final TextView pv = createPendingBubble("🌐 Mencari & membaca halaman web...");
+                    WebSearcher.SearchResult sr = WebSearcher.search(text, false);
+                    uiHandler.post(() -> removePendingBubble(pv));
+                    if (sr != null) {
+                        webCtx = sr.plainText;
+                        srcUrl = sr.url;
+                    }
+                }
+                final TextView tvGen = createPendingBubble("🧠 Berpikir & menulis jawaban...");
+                String reply = LlamaBridge.generate(text, webCtx, maxTokens, temperature);
+                final String fUrl = srcUrl;
+                uiHandler.post(() -> {
+                    removePendingBubble(tvGen);
+                    addAiBubble(reply, fUrl != null ? "LLM + Web Reader" : "LLM Coding", fUrl);
+                    updateStatsBadge();
+                });
+                return;
+            }
             if (useAgent) {
                 runAgentLoop(text, dt, useWeb);
                 return;
@@ -540,6 +587,23 @@ public class MainActivity extends Activity {
             card.addView(linkBtn);
         }
 
+        if (text != null && text.contains("```")) {
+            TextView copyBtn = new TextView(this);
+            copyBtn.setText("📋 Copy Kode");
+            copyBtn.setTextColor(Color.parseColor("#38BDF8"));
+            copyBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            copyBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            copyBtn.setPadding(0, dp(6), 0, dp(2));
+            copyBtn.setOnClickListener(v -> {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("code", text));
+                    Toast.makeText(this, "Kode disalin!", Toast.LENGTH_SHORT).show();
+                }
+            });
+            card.addView(copyBtn);
+        }
+
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(32);
@@ -551,12 +615,14 @@ public class MainActivity extends Activity {
     private void showSettingsDialog() {
         String[] items = {
             "Agent (Think→Act→Observe): " + (agentEnabled ? "ON" : "OFF"),
-            "Web Search Online (Streaming RAG): " + (webEnabled ? "ON" : "OFF"),
+            "Web Search Online (Baca Halaman Web): " + (webEnabled ? "ON" : "OFF"),
+            "Mode Temperature: " + (temperature < 0.4f ? "0.25 (Coding Akurat)" : "0.70 (Kreatif)"),
+            "Panjang Jawaban: " + maxTokens + " token",
             "Lihat Statistik Otak & Memori",
             "Hapus Semua Memori Panjang"
         };
         new AlertDialog.Builder(this)
-            .setTitle("Pengaturan MiniAI")
+            .setTitle("Pengaturan MiniAI 150MB")
             .setItems(items, (d, which) -> {
                 if (which == 0) {
                     agentEnabled = !agentEnabled;
@@ -567,9 +633,16 @@ public class MainActivity extends Activity {
                     webToggleBtn.setText(webEnabled ? "Web: ON" : "Web: OFF");
                     webToggleBtn.setBackground(rounded(Color.parseColor(webEnabled ? "#22C55E" : "#6E7681"), 0, 14));
                 } else if (which == 2) {
-                    addAiBubble("Statistik Otak:\n" + NativeBrain.getStats(), "Settings", null);
+                    temperature = (temperature < 0.4f) ? 0.70f : 0.25f;
+                    Toast.makeText(this, "Temperature: " + temperature, Toast.LENGTH_SHORT).show();
                 } else if (which == 3) {
+                    maxTokens = (maxTokens == 256) ? 512 : (maxTokens == 512 ? 128 : 256);
+                    Toast.makeText(this, "Max tokens: " + maxTokens, Toast.LENGTH_SHORT).show();
+                } else if (which == 4) {
+                    addAiBubble("Statistik Otak:\n" + NativeBrain.getStats(), "Settings", null);
+                } else if (which == 5) {
                     NativeBrain.clearMemory();
+                    LlamaBridge.clearMemory();
                     Toast.makeText(this, "Memori panjang dihapus.", Toast.LENGTH_SHORT).show();
                 }
             })

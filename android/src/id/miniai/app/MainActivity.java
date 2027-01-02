@@ -1,6 +1,7 @@
 package id.miniai.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
 import android.graphics.Color;
@@ -145,6 +146,15 @@ public class MainActivity extends Activity {
             Toast.makeText(this, webEnabled ? "Streaming RAG aktif" : "Mode offline murni", Toast.LENGTH_SHORT).show();
         });
         header.addView(webToggleBtn);
+
+        TextView settingsBtn = new TextView(this);
+        settingsBtn.setText("⚙");
+        settingsBtn.setTextColor(Color.parseColor("#F0F6FC"));
+        settingsBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        settingsBtn.setPadding(dp(10), dp(5), dp(6), dp(5));
+        settingsBtn.setOnClickListener(v -> showSettingsDialog());
+        header.addView(settingsBtn);
+
         root.addView(header);
 
         // --- Quick action chips ---
@@ -536,6 +546,35 @@ public class MainActivity extends Activity {
         lp.bottomMargin = dp(8);
         chatContainer.addView(card, lp);
         scrollToBottom();
+    }
+
+    private void showSettingsDialog() {
+        String[] items = {
+            "Agent (Think→Act→Observe): " + (agentEnabled ? "ON" : "OFF"),
+            "Web Search Online (Streaming RAG): " + (webEnabled ? "ON" : "OFF"),
+            "Lihat Statistik Otak & Memori",
+            "Hapus Semua Memori Panjang"
+        };
+        new AlertDialog.Builder(this)
+            .setTitle("Pengaturan MiniAI")
+            .setItems(items, (d, which) -> {
+                if (which == 0) {
+                    agentEnabled = !agentEnabled;
+                    agentToggleBtn.setText(agentEnabled ? "Agent: ON" : "Agent: OFF");
+                    agentToggleBtn.setBackground(rounded(Color.parseColor(agentEnabled ? "#38BDF8" : "#6E7681"), 0, 14));
+                } else if (which == 1) {
+                    webEnabled = !webEnabled;
+                    webToggleBtn.setText(webEnabled ? "Web: ON" : "Web: OFF");
+                    webToggleBtn.setBackground(rounded(Color.parseColor(webEnabled ? "#22C55E" : "#6E7681"), 0, 14));
+                } else if (which == 2) {
+                    addAiBubble("Statistik Otak:\n" + NativeBrain.getStats(), "Settings", null);
+                } else if (which == 3) {
+                    NativeBrain.clearMemory();
+                    Toast.makeText(this, "Memori panjang dihapus.", Toast.LENGTH_SHORT).show();
+                }
+            })
+            .setNegativeButton("Tutup", null)
+            .show();
     }
 
     private void openExternalUrl(String url) {

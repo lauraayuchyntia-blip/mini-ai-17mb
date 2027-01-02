@@ -1769,7 +1769,7 @@ int agent_next_step(BrainEngine *eng, AgentState *st, int *tool_out, char *arg_o
         return TOOL_OFFLINE_QA;
     }
 
-    if (st->tried_offline_1 && st->last_score_1 >= (st->explicit_wiki ? 0.56f : 0.46f) && !st->realtime && !st->explicit_web) {
+    if (st->tried_offline_1 && st->last_score_1 >= (st->explicit_wiki ? 0.82f : 0.78f) && !st->realtime && !st->explicit_web) {
         if (st->has_second_task && find_ci(st->sub2, "buka") && !st->did_browser) {
             char url[MAX_URL_BUF];
             if (st->final_url[0]) str_copy_safe(url, sizeof(url), st->final_url);
@@ -1805,10 +1805,10 @@ int agent_next_step(BrainEngine *eng, AgentState *st, int *tool_out, char *arg_o
             snprintf(thought_out, thought_cap, "Otak offline kurang yakin (%.2f); berpikir ulang -> coba Wikipedia ID.", st->last_score_1);
             return TOOL_WIKI_SEARCH;
         }
-        if (!st->tried_web_1 && st->last_score_1 < 0.35f) {
+        if (!st->tried_web_1 && st->last_score_1 < 0.72f) {
             *tool_out = TOOL_WEB_SEARCH;
             str_copy_safe(arg_out, arg_cap, st->sub1);
-            str_copy_safe(thought_out, thought_cap, "Wiki tidak cukup/gagal; retry otomatis lewat Web Search streaming.");
+            str_copy_safe(thought_out, thought_cap, "Memverifikasi lebih dalam lewat Web Search streaming agar jawaban akurat.");
             return TOOL_WEB_SEARCH;
         }
     }

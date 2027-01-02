@@ -171,7 +171,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v2.2.${{ github.run_number }}"
+          TAG="v2.3.${{ github.run_number }}"
           APK_MB=$(python -c "import os; print(f'{os.path.getsize(\"build/mini-ai-17mb.apk\")/(1024*1024):.2f}')")
           BRAIN_MB=$(python -c "import os; print(f'{os.path.getsize(\"build/brain.bin\")/(1024*1024):.2f}')")
           unzip -lv build/mini-ai-17mb.apk | grep brain.bin

@@ -15,8 +15,10 @@ extern "C" {
 #define RAG_MAX_SENTENCES  96
 #define RAG_MAX_SENT_LEN   280
 #define RAG_TOP_K          4
-#define MAX_MEM_ENTRIES    48
+#define MAX_MEM_ENTRIES    256
 #define MAX_MEM_LINE       220
+#define CTX_TURNS          10
+#define CTX_TEXT_LEN       192
 #define MAX_REPLY_BUF      2048
 #define MAX_URL_BUF        384
 #define MAX_QUERY_BUF      256
@@ -122,6 +124,11 @@ typedef struct {
 } QAMeta;
 
 typedef struct {
+    char user[CTX_TEXT_LEN];
+    char topic[96];
+} CtxTurn;
+
+typedef struct {
     int   fd;
     int   owns_fd;
     void *map_base;
@@ -146,6 +153,10 @@ typedef struct {
     char mem_path[512];
     int  last_turn;
     uint32_t rng_state;
+    CtxTurn ctx[CTX_TURNS];
+    int  ctx_count;
+    int  ctx_head;
+    char active_topic[96];
 } BrainEngine;
 
 typedef struct {

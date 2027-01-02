@@ -569,6 +569,79 @@ static int try_eval_math(const char *input, double *out_val, char *expr_out, siz
 
 /* ---------------- Persistent Flat Memory Ring Buffer ---------------- */
 
+/* ---------------- Conversation Context & Long-Term Memory ---------------- */
+
+static void ctx_push_turn(BrainEngine *eng, const char *user_msg, const char *topic) {
+    if (!eng || !user_msg || !*user_msg) return;
+    int idx = eng->ctx_head;
+    str_copy_safe(eng->ctx[idx].user, sizeof(eng->ctx[idx].user), user_msg);
+    if (topic && *topic) {
+        str_copy_safe(eng->ctx[idx].topic, sizeof(eng->ctx[idx].topic), topic);
+        str_copy_safe(eng->active_topic, sizeof(eng->active_topic), topic);
+    } else {
+        eng->ctx[idx].topic[0] = '\0';
+    }
+    eng->ctx_head = (eng->ctx_head + 1) % CTX_TURNS;
+    if (eng->ctx_count < CTX_TURNS) eng->ctx_count++;
+}
+
+static void ctx_rewrite_followup(const BrainEngine *eng, const char *input, char *out, size_t out_cap) {
+    str_copy_safe(out, out_cap, input);
+    if (!eng || !eng->active_topic[0]) return;
+    /* If user uses follow-up pronouns/phrases without naming the topic, append active_topic */
+    if (str_contains_ci(input, "nya ") || str_contains_ci(input, "nya?") ||
+        str_contains_ci(input, " itu") || str_contains_ci(input, " tersebut") ||
+        str_contains_ci(input, "lanjutkan") || str_contains_ci(input, "lebih lanjut") ||
+        str_contains_ci(input, "jelaskan lagi")) {
+        if (!str_contains_ci(input, eng->active_topic)) {
+            snprintf(out, out_cap, "%s %s", input, eng->active_topic);
+        }
+    }
+}
+
+static int search_long_memory(BrainEngine *eng, const char *query, char *best_line, size_t cap) {
+    if (!eng->mem_path[0] || !query || !*query) return 0;
+    FILE *f = fopen(eng->mem_path, "r");
+    if (!f) return 0;
+
+    char qclean[256];
+    to_lower_ascii_clean(query, qclean, sizeof(qclean));
+    char line[MAX_MEM_LINE + 4];
+    int best_hits = 0;
+    best_line[0] = '\0';
+
+    while (fgets(line, sizeof(line), f)) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
+        if (len < 2) continue;
+
+        char lclean[MAX_MEM_LINE + 4];
+        to_lower_ascii_clean(line, lclean, sizeof(lclean));
+
+        int hits = 0;
+        const char *p = qclean;
+        while (*p) {
+            while (*p == ' ') p++;
+            if (!*p) break;
+            const char *st = p;
+            while (*p && *p != ' ') p++;
+            size_t wl = (size_t)(p - st);
+            if (wl < 3 || is_stopword(st, wl)) continue;
+            char tok[48];
+            if (wl >= sizeof(tok)) wl = sizeof(tok) - 1;
+            memcpy(tok, st, wl);
+            tok[wl] = '\0';
+            if (word_present_in(lclean, tok)) hits++;
+        }
+        if (hits > best_hits) {
+            best_hits = hits;
+            str_copy_safe(best_line, cap, line);
+        }
+    }
+    fclose(f);
+    return best_hits;
+}
+
 int brain_memory_count(BrainEngine *eng) {
     if (!eng->mem_path[0]) return 0;
     FILE *f = fopen(eng->mem_path, "r");
@@ -1355,8 +1428,20 @@ void brain_process(
     int realtime = needs_fresh_realtime_info(input);
 
     /* Always check offline brain first for fast zero-network answers */
+    char effective_q[512];
+    ctx_rewrite_followup(eng, input, effective_q, sizeof(effective_q));
+
+    /* Check long-term memory automatically if user asks a personal/remembered question */
+    char mem_hit[MAX_MEM_LINE];
+    if (!explicit_web && !explicit_wiki && search_long_memory(eng, effective_q, mem_hit, sizeof(mem_hit)) >= 2) {
+        snprintf(out->reply, sizeof(out->reply), "Dari memori panjangku:\n\"%s\"", mem_hit);
+        str_copy_safe(out->source_tag, sizeof(out->source_tag), "Memori Panjang");
+        ctx_push_turn(eng, input, clean_q);
+        return;
+    }
+
     float qa_score = 0.0f;
-    int qa_idx = search_offline_qa(eng, input, &qa_score);
+    int qa_idx = search_offline_qa(eng, effective_q, &qa_score);
     out->qa_score = qa_score;
 
     /* Return offline answer if not asking for fresh realtime web search and confidence is good */
@@ -1369,6 +1454,7 @@ void brain_process(
             if (u && *u) str_copy_safe(out->url, sizeof(out->url), u);
             str_copy_safe(out->source_tag, sizeof(out->source_tag),
                 (m->intent_id == 2) ? "Wiki Offline" : "Otak Offline");
+            ctx_push_turn(eng, input, clean_q);
             return;
         }
     }
@@ -1535,9 +1621,12 @@ void agent_start(BrainEngine *eng, AgentState *st, const char *goal, const char 
     }
 
     if (!st->sub1[0]) {
-        strip_command_prefix(goal, st->sub1, sizeof(st->sub1));
-        if (strlen(st->sub1) < 2) str_copy_safe(st->sub1, sizeof(st->sub1), goal);
+        char rewritten[MAX_QUERY_BUF * 2];
+        ctx_rewrite_followup(eng, goal, rewritten, sizeof(rewritten));
+        strip_command_prefix(rewritten, st->sub1, sizeof(st->sub1));
+        if (strlen(st->sub1) < 2) str_copy_safe(st->sub1, sizeof(st->sub1), rewritten);
     }
+    ctx_push_turn(eng, goal, st->sub1);
 }
 
 int agent_next_step(BrainEngine *eng, AgentState *st, int *tool_out, char *arg_out, size_t arg_cap,
@@ -1738,6 +1827,12 @@ void agent_exec_local(BrainEngine *eng, AgentState *st, int tool, const char *ar
     if (score_out) *score_out = 0.0f;
 
     if (tool == TOOL_OFFLINE_QA) {
+        char mem_hit[MAX_MEM_LINE];
+        if (search_long_memory(eng, arg, mem_hit, sizeof(mem_hit)) >= 2) {
+            snprintf(obs_out, obs_cap, "Dari memori panjang: \"%s\"", mem_hit);
+            if (score_out) *score_out = 0.95f;
+            return;
+        }
         float sc = 0.0f;
         int idx = search_offline_qa(eng, arg, &sc);
         if (score_out) *score_out = sc;
